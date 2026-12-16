@@ -12,11 +12,13 @@ const requiredEnv = [
   'BETTER_AUTH_SECRET',
   'BETTER_AUTH_URL',
   'CORS_ORIGIN',
-  'SSLCOMMERZ_STORE_ID',
-  'SSLCOMMERZ_STORE_PASSWORD',
-  'OPENAI_API_KEY',
-  'IMAGEBB_API_KEY',
 ];
+
+// Phase 1: the above are required to start the backend.
+// The following are optional for Phase 1 and only required for later integrations:
+// - SSLCOMMERZ_STORE_ID, SSLCOMMERZ_STORE_PASSWORD  (Phase 5: payments)
+// - OPENAI_API_KEY                                   (Phase 5: AI chatbot)
+// - IMAGEBB_API_KEY                                  (Phase 2: avatar upload)
 
 export const validateEnv = (): void => {
   const missing: string[] = [];

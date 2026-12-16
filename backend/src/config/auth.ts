@@ -1,17 +1,30 @@
 /**
  * Better Auth configuration with MongoDB adapter.
- * Sets up email/password authentication.
+ * Sets up email/password authentication and JWT-based API verification.
  *
- * Better Auth manages its own collections (user, session, verification, account)
+ * Better Auth manages its own collections (user, session, verification, account, jwks)
  * internally via the MongoDB adapter, using the same MongoDB connection as mongoose.
  *
  * The auth instance is created after MongoDB is connected (see app.ts).
  * It provides `handler` (Web API Request/Response) for /api/auth routes
- * and `api.getSession()` for session verification in custom middleware.
+ * including:
+ *   POST /api/auth/sign-up/email   - Registration
+ *   POST /api/auth/sign-in/email   - Login (sets session cookie)
+ *   GET  /api/auth/token           - Exchange session cookie for JWT Bearer token
+ *   GET  /api/auth/jwks            - JWKS public key set
+ *   GET  /api/auth/get-session     - Verify session (also returns set-auth-jwt header)
+ *
+ * JWT flow:
+ *   1. Client logs in via POST /api/auth/sign-in/email (sets session_token cookie)
+ *   2. Client calls GET /api/auth/token with the session cookie → receives JWT
+ *   3. Client stores JWT in memory (NOT localStorage — XSS risk)
+ *   4. Client sends Authorization: Bearer <jwt> on protected requests
+ *   5. Express middleware verifies JWT signature via JWKS public key from MongoDB
  */
 
 import { betterAuth } from 'better-auth';
 import { mongodbAdapter } from '@better-auth/mongo-adapter';
+import { jwt } from 'better-auth/plugins/jwt';
 import mongoose from 'mongoose';
 
 let authInstance: any = null;
@@ -30,13 +43,15 @@ export const createAuthInstance = () => {
     throw new Error('MongoDB connection not established. Call connectDB() first.');
   }
 
+  const baseURL = process.env.BETTER_AUTH_URL!;
+
   authInstance = betterAuth({
     database: mongodbAdapter(db, {
       usePlural: false,
       transaction: true,
     }),
     secret: process.env.BETTER_AUTH_SECRET!,
-    baseURL: process.env.BETTER_AUTH_URL!,
+    baseURL,
     emailAndPassword: {
       enabled: true,
       requireEmailVerification: false,
@@ -59,6 +74,22 @@ export const createAuthInstance = () => {
       expiresIn: 60 * 60 * 24 * 7, // 7 days
       updateAge: 60 * 60 * 24, // 1 day
     },
+    plugins: [
+      jwt({
+        jwks: {
+          jwksPath: '/jwks',
+          keyPairConfig: {
+            alg: 'EdDSA',
+            crv: 'Ed25519',
+          },
+        },
+        jwt: {
+          issuer: baseURL,
+          audience: baseURL,
+          expirationTime: '15m',
+        },
+      }),
+    ],
   });
 
   return authInstance;

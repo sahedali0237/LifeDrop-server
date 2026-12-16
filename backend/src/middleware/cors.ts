@@ -6,8 +6,9 @@
 import cors from 'cors';
 import { getEnv } from '../config/env';
 import { AppError } from '../utils/app-error';
+import "dotenv/config";
 
-const allowedOrigin = getEnv('CORS_ORIGIN');
+const getAllowedOrigin = (): string => getEnv('CORS_ORIGIN');
 
 export const corsMiddleware = cors({
   origin: (origin, callback) => {
@@ -21,7 +22,7 @@ export const corsMiddleware = cors({
       return callback(null, true);
     }
 
-    if (origin === allowedOrigin) {
+    if (origin === getAllowedOrigin()) {
       return callback(null, true);
     }
 

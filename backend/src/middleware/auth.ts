@@ -1,16 +1,26 @@
 /**
- * Session verification middleware.
- * Extracts the session cookie from the Cookie header, verifies it
- * via Better Auth, and attaches the authenticated user to req.user.
- * Identity is derived from the verified session — never from client-submitted
- * requester or donor identity.
+ * JWT Bearer authentication middleware.
  *
- * Better Auth sessions are cookie-based (session_token), not Bearer JWT.
- * Clients must send the session cookie (credentials: 'include') with requests.
+ * Extracts the Authorization: Bearer <token> header, verifies the JWT
+ * signature against the JWKS public key stored in MongoDB, and loads
+ * trusted user role and status from MongoDB (never from client-submitted
+ * JWT claims).
+ *
+ * This satisfies requirement.md §2: "API security: JWT verification and
+ * role-based authorization" and §20.8: "JWT-based API verification".
+ *
+ * Token handling strategy:
+ *   - Tokens are transmitted via Authorization: Bearer header.
+ *   - Clients obtain a JWT by logging in (POST /api/auth/sign-in/email,
+ *     sets session cookie) then calling GET /api/auth/token (returns JWT).
+ *   - JWTs are short-lived (15 minutes) and should be stored in memory,
+ *     NOT in localStorage (XSS risk — see requirement §7).
+ *   - On token expiry, the client must re-authenticate to obtain a new JWT.
  */
 
 import { Request, Response, NextFunction } from 'express';
-import { getAuthInstance } from '../config/auth';
+import mongoose from 'mongoose';
+import { verifyBearerToken } from '../utils/jwt-verify';
 import { AppError } from '../utils/app-error';
 import { HTTP } from '../utils/constants';
 
@@ -28,41 +38,79 @@ export const authMiddleware = async (
   res: Response,
   next: NextFunction,
 ): Promise<void> => {
-  // Better Auth sessions are cookie-based, not Bearer JWT.
-  // Forward the Cookie header so getSession() can read the signed session token.
-  const cookieHeader = req.headers.cookie;
+  const authHeader = req.headers.authorization;
 
-  if (!cookieHeader) {
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return next(
-      new AppError('Missing session cookie', HTTP.UNAUTHORIZED, 'MISSING_TOKEN'),
+      new AppError(
+        'Missing or invalid Authorization header',
+        HTTP.UNAUTHORIZED,
+        'MISSING_TOKEN',
+      ),
     );
   }
 
-  try {
-    const auth = getAuthInstance();
-    // Verify the session via Better Auth (reads session_token from cookies)
-    const session = await auth.api.getSession({
-      headers: {
-        cookie: cookieHeader,
-      },
-    });
+  const token = authHeader.slice(7);
 
-    if (!session || !session.user) {
+  try {
+    // Verify JWT signature, expiration, issuer, audience against JWKS
+    const verified = await verifyBearerToken(token);
+    if (!verified) {
       return next(
-        new AppError('Invalid or expired session', HTTP.UNAUTHORIZED, 'INVALID_TOKEN'),
+        new AppError(
+          'Invalid or expired token',
+          HTTP.UNAUTHORIZED,
+          'INVALID_TOKEN',
+        ),
       );
     }
 
-    // Better Auth user includes role and status via additionalFields
+    const userId = verified.payload.sub;
+
+    // Load trusted user data from MongoDB — never trust client-submitted claims
+    const db = mongoose.connection.db;
+    if (!db) {
+      return next(
+        new AppError(
+          'Database unavailable',
+          HTTP.INTERNAL_SERVER_ERROR,
+          'DB_UNAVAILABLE',
+        ),
+      );
+    }
+
+    let user;
+    try {
+      user = await db
+        .collection('user')
+        .findOne({ _id: new mongoose.Types.ObjectId(userId) });
+    } catch {
+      // Invalid ObjectId format
+      return next(
+        new AppError(
+          'Invalid token subject',
+          HTTP.UNAUTHORIZED,
+          'INVALID_TOKEN_SUBJECT',
+        ),
+      );
+    }
+
+    if (!user) {
+      return next(
+        new AppError('User not found', HTTP.UNAUTHORIZED, 'USER_NOT_FOUND'),
+      );
+    }
+
+    // Role and status come from trusted server-side data, not JWT claims
     req.user = {
-      id: session.user.id,
-      email: session.user.email,
-      role: (session.user as any).role || 'donor',
-      status: (session.user as any).status || 'active',
+      id: (user.id as string) || user._id.toString(),
+      email: user.email as string,
+      role: (user.role as string) || 'donor',
+      status: (user.status as string) || 'active',
     };
 
     next();
-  } catch (error) {
+  } catch {
     return next(
       new AppError('Authentication failed', HTTP.UNAUTHORIZED, 'AUTH_FAILED'),
     );

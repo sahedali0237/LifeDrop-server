@@ -1,7 +1,10 @@
+
 /**
  * Server entry point.
  * Connects to MongoDB, then starts the Express server on the configured port.
  */
+
+import 'dotenv/config';
 
 import { app, authReady } from './app';
 import { connectDB, disconnectDB } from './config/db';
