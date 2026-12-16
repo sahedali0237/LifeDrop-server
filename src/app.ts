@@ -75,13 +75,17 @@ app.use(async (req: any, res: any, next: Function) => {
         }
 
         // Get raw body (JSON) for POST/PUT requests
+        // NOTE: Express 5.x lowercases req.method, so we uppercase for comparison
+        const methodUpper = req.method.toUpperCase();
         const body =
-          req.method === 'POST' || req.method === 'PUT'
+          methodUpper === 'POST' || methodUpper === 'PUT'
             ? (req.body ? JSON.stringify(req.body) : undefined)
             : undefined;
 
+        // Build Web API Request for Better Auth
+        // Express 5.x may lowercase the method; normalize to uppercase
         const webReq = new Request(url.toString(), {
-          method: req.method,
+          method: methodUpper,
           headers,
           body,
         });
