@@ -6,6 +6,7 @@
 
 import express, { Request, Response } from 'express';
 import dotenv from 'dotenv';
+import helmet from 'helmet';
 import { validateEnv } from './config/env';
 import { connectDB } from './config/db';
 import { createAuthInstance, getAuthInstance } from './config/auth';
@@ -18,6 +19,9 @@ dotenv.config();
 validateEnv();
 
 const app = express();
+
+// --- Security headers ---
+app.use(helmet());
 
 // --- CORS ---
 app.use(corsMiddleware);
@@ -94,7 +98,9 @@ const initAuthRoutes = async (): Promise<void> => {
   authInitialized = true;
 };
 
-initAuthRoutes().catch((error) => {
+// Promise that resolves when auth routes are mounted. Await this before
+// starting the server to avoid a race between route mounting and listening.
+export const authReady = initAuthRoutes().catch((error) => {
   console.error('[Auth] Failed to initialize:', error);
 });
 

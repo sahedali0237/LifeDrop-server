@@ -41,6 +41,20 @@ export const createAuthInstance = () => {
       enabled: true,
       requireEmailVerification: false,
     },
+    user: {
+      additionalFields: {
+        role: {
+          type: 'string',
+          required: false,
+          defaultValue: 'donor',
+        },
+        status: {
+          type: 'string',
+          required: false,
+          defaultValue: 'active',
+        },
+      },
+    },
     session: {
       expiresIn: 60 * 60 * 24 * 7, // 7 days
       updateAge: 60 * 60 * 24, // 1 day

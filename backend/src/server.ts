@@ -3,7 +3,7 @@
  * Connects to MongoDB, then starts the Express server on the configured port.
  */
 
-import { app } from './app';
+import { app, authReady } from './app';
 import { connectDB, disconnectDB } from './config/db';
 import { getEnv } from './config/env';
 
@@ -11,6 +11,9 @@ const PORT = Number(getEnv('PORT')) || 5000;
 
 const startServer = async (): Promise<void> => {
   try {
+    // Ensure auth routes are mounted before listening
+    await authReady;
+
     await connectDB();
 
     app.listen(PORT, () => {

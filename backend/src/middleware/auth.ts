@@ -1,9 +1,12 @@
 /**
- * JWT verification middleware.
- * Extracts the Bearer token from the Authorization header, verifies it
+ * Session verification middleware.
+ * Extracts the session cookie from the Cookie header, verifies it
  * via Better Auth, and attaches the authenticated user to req.user.
- * Identity is derived from the verified token — never from client-submitted
+ * Identity is derived from the verified session — never from client-submitted
  * requester or donor identity.
+ *
+ * Better Auth sessions are cookie-based (session_token), not Bearer JWT.
+ * Clients must send the session cookie (credentials: 'include') with requests.
  */
 
 import { Request, Response, NextFunction } from 'express';
@@ -25,32 +28,32 @@ export const authMiddleware = async (
   res: Response,
   next: NextFunction,
 ): Promise<void> => {
-  const authHeader = req.headers.authorization;
+  // Better Auth sessions are cookie-based, not Bearer JWT.
+  // Forward the Cookie header so getSession() can read the signed session token.
+  const cookieHeader = req.headers.cookie;
 
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  if (!cookieHeader) {
     return next(
-      new AppError('Missing or invalid Authorization header', HTTP.UNAUTHORIZED, 'MISSING_TOKEN'),
+      new AppError('Missing session cookie', HTTP.UNAUTHORIZED, 'MISSING_TOKEN'),
     );
   }
 
-  const token = authHeader.slice(7);
-
   try {
     const auth = getAuthInstance();
-    // Verify the session token via Better Auth
+    // Verify the session via Better Auth (reads session_token from cookies)
     const session = await auth.api.getSession({
       headers: {
-        authorization: `Bearer ${token}`,
+        cookie: cookieHeader,
       },
     });
 
     if (!session || !session.user) {
       return next(
-        new AppError('Invalid or expired token', HTTP.UNAUTHORIZED, 'INVALID_TOKEN'),
+        new AppError('Invalid or expired session', HTTP.UNAUTHORIZED, 'INVALID_TOKEN'),
       );
     }
 
-    // Better Auth user type includes role and status via our custom user model
+    // Better Auth user includes role and status via additionalFields
     req.user = {
       id: session.user.id,
       email: session.user.email,
