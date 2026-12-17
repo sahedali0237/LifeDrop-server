@@ -2,18 +2,70 @@
  * Unit tests for verifyBearerToken utility.
  *
  * These tests require a running MongoDB instance. They create JWKS keys
- * directly in the database, sign JWTs with jose, and verify them.
+ * directly in a dedicated TEST database, sign JWTs with jose, and verify them.
+ *
+ * Safety (test database isolation):
+ *   - Connects to a dedicated test database, NEVER the application's normal
+ *     production database (MONGODB_URI is used only to derive the test URI).
+ *   - Aborts immediately if the resolved database is not clearly a test
+ *     database (database name must contain "test").
+ *   - Every document created by this suite is tagged with a unique TEST_RUN_ID.
+ *   - Cleanup removes ONLY documents tagged with this test run's ID.
+ *   - Better Auth's real signing key (if present in the jwks collection) is
+ *     never deleted or overwritten — it has no testRunId tag.
+ *   - All unscoped `deleteMany({})` operations have been removed.
  *
  * Run with: npx tsx src/utils/jwt-verify.test.ts
+ * Required env: MONGODB_URI (used to derive test DB), MONGODB_TEST_URI (optional,
+ *   explicit test database URI), BETTER_AUTH_URL
  */
 
-import { assert } from 'console';
+import dotenv from 'dotenv';
+dotenv.config();
 import { generateKeyPair, exportJWK, SignJWT, jwtVerify } from 'jose';
 import mongoose from 'mongoose';
 import { verifyBearerToken, type JWTPayload } from './jwt-verify';
 
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/lifedrop';
-const BASE_URL = process.env.BETTER_AUTH_URL || 'http://localhost:5000';
+// ┌─────────────────────────────────────────────────────────────────────┐
+// │ Test database isolation                                             │
+// └─────────────────────────────────────────────────────────────────────┘
+
+const MONGODB_URI = process.env.MONGODB_URI!;
+// Prefer an explicit test database URI; otherwise derive one from the
+// production URI by pointing at a dedicated test database name.
+const MONGODB_TEST_URI =
+  process.env.MONGODB_TEST_URI || deriveTestDatabaseUri(MONGODB_URI);
+
+// Unique identifier for this test run. Every document we create is tagged
+// with it so cleanup can be scoped precisely to our own documents.
+const TEST_RUN_ID = `jwt-verify-${Date.now()}-${process.pid}`;
+
+/**
+ * Derive a test-database URI from a production MongoDB URI by inserting a
+ * dedicated test database name into the connection path. Never returns a
+ * URI that targets the production database.
+ */
+function deriveTestDatabaseUri(uri: string): string {
+  const testDbName = 'lifedrop_jwt_test';
+  const queryIdx = uri.indexOf('?');
+  const base = queryIdx === -1 ? uri : uri.slice(0, queryIdx);
+  const query = queryIdx === -1 ? '' : uri.slice(queryIdx);
+  return base.replace(/\/?$/, '') + `/${testDbName}` + query;
+}
+
+/**
+ * Explicit safeguard: abort testing if the configured database is not
+ * clearly a test database (database name must contain "test").
+ * @throws if the database name is missing or does not include "test"
+ */
+function assertTestDatabase(dbName: string | undefined): void {
+  if (!dbName || !dbName.toLowerCase().includes('test')) {
+    throw new Error(
+      'Refusing to run JWT tests against a non-test database. ' +
+        'Set MONGODB_TEST_URI to a database whose name contains "test".',
+    );
+  }
+}
 
 let passed = 0;
 let failed = 0;
@@ -31,14 +83,21 @@ function test(name: string, fn: () => Promise<void>) {
 }
 
 async function main() {
-  await mongoose.connect(MONGODB_URI);
+  // 1. Connect to the dedicated test database (never the production database).
+  await mongoose.connect(MONGODB_TEST_URI);
   const db = mongoose.connection.db!;
 
-  // Clean up test data
-  await db.collection('jwks').deleteMany({});
-  await db.collection('user').deleteMany({});
+  // 2. Explicit safeguard: abort if not a test database.
+  assertTestDatabase(db.databaseName);
 
-  console.log('\n=== JWT Bearer Verification Tests ===\n');
+  console.log('\n=== JWT Bearer Verification Tests (isolated test database) ===\n');
+
+  // 3. Clean up any leftover documents from previous runs of this suite.
+  //    Scoped to documents tagged with a testRunId — never touches
+  //    untagged production/Better Auth documents.
+  await db.collection('jwks').deleteMany({ testRunId: { $exists: true } });
+
+  const BASE_URL = process.env.BETTER_AUTH_URL || 'http://localhost:5000';
 
   // --- Test 1: Valid JWT ---
   await test('valid JWT is accepted', async () => {
@@ -46,8 +105,9 @@ async function main() {
       extractable: true,
     });
     const jwk = await exportJWK(publicKey);
-    await db.collection('jwks').insertOne({
+    const insertResult = await db.collection('jwks').insertOne({
       _id: new mongoose.Types.ObjectId(),
+      testRunId: TEST_RUN_ID,
       publicKey: JSON.stringify(jwk),
       privateKey: JSON.stringify(await exportJWK(privateKey)),
       alg: 'EdDSA',
@@ -55,8 +115,7 @@ async function main() {
       createdAt: new Date(),
     });
 
-    const inserted = await db.collection('jwks').findOne({});
-    const kid = inserted!._id.toString();
+    const kid = insertResult.insertedId.toString();
 
     const jwt = await new SignJWT({
       sub: 'test-user-id',
@@ -89,8 +148,9 @@ async function main() {
       extractable: true,
     });
     const jwk = await exportJWK(publicKey);
-    await db.collection('jwks').insertOne({
+    const insertResult = await db.collection('jwks').insertOne({
       _id: new mongoose.Types.ObjectId(),
+      testRunId: TEST_RUN_ID,
       publicKey: JSON.stringify(jwk),
       privateKey: JSON.stringify(await exportJWK(wrongPrivateKey)),
       alg: 'EdDSA',
@@ -98,8 +158,7 @@ async function main() {
       createdAt: new Date(),
     });
 
-    const inserted = await db.collection('jwks').findOne({});
-    const kid = inserted!._id.toString();
+    const kid = insertResult.insertedId.toString();
 
     const jwt = await new SignJWT({ sub: 'user' })
       .setProtectedHeader({ alg: 'EdDSA', kid })
@@ -118,8 +177,9 @@ async function main() {
       extractable: true,
     });
     const jwk = await exportJWK(publicKey);
-    await db.collection('jwks').insertOne({
+    const insertResult = await db.collection('jwks').insertOne({
       _id: new mongoose.Types.ObjectId(),
+      testRunId: TEST_RUN_ID,
       publicKey: JSON.stringify(jwk),
       privateKey: JSON.stringify(await exportJWK(privateKey)),
       alg: 'EdDSA',
@@ -127,8 +187,7 @@ async function main() {
       createdAt: new Date(),
     });
 
-    const inserted = await db.collection('jwks').findOne({});
-    const kid = inserted!._id.toString();
+    const kid = insertResult.insertedId.toString();
 
     const jwt = await new SignJWT({ sub: 'user' })
       .setProtectedHeader({ alg: 'EdDSA', kid })
@@ -175,8 +234,9 @@ async function main() {
       extractable: true,
     });
     const jwk = await exportJWK(publicKey);
-    await db.collection('jwks').insertOne({
+    const insertResult = await db.collection('jwks').insertOne({
       _id: new mongoose.Types.ObjectId(),
+      testRunId: TEST_RUN_ID,
       publicKey: JSON.stringify(jwk),
       privateKey: JSON.stringify(await exportJWK(privateKey)),
       alg: 'EdDSA',
@@ -184,8 +244,7 @@ async function main() {
       createdAt: new Date(),
     });
 
-    const inserted = await db.collection('jwks').findOne({});
-    const kid = inserted!._id.toString();
+    const kid = insertResult.insertedId.toString();
 
     const jwt = await new SignJWT({ sub: 'user' })
       .setProtectedHeader({ alg: 'EdDSA', kid })
@@ -204,8 +263,9 @@ async function main() {
       extractable: true,
     });
     const jwk = await exportJWK(publicKey);
-    await db.collection('jwks').insertOne({
+    const insertResult = await db.collection('jwks').insertOne({
       _id: new mongoose.Types.ObjectId(),
+      testRunId: TEST_RUN_ID,
       publicKey: JSON.stringify(jwk),
       privateKey: JSON.stringify(await exportJWK(privateKey)),
       alg: 'EdDSA',
@@ -213,8 +273,7 @@ async function main() {
       createdAt: new Date(),
     });
 
-    const inserted = await db.collection('jwks').findOne({});
-    const kid = inserted!._id.toString();
+    const kid = insertResult.insertedId.toString();
 
     const jwt = await new SignJWT({ sub: 'user' })
       .setProtectedHeader({ alg: 'EdDSA', kid })
@@ -227,9 +286,9 @@ async function main() {
     if (result) throw new Error('Wrong audience token was accepted');
   });
 
-  // Clean up
-  await db.collection('jwks').deleteMany({});
-  await db.collection('user').deleteMany({});
+  // Clean up: remove ONLY documents from this test run (tagged with TEST_RUN_ID).
+  // Untagged documents — including Better Auth's real signing key — are never touched.
+  await db.collection('jwks').deleteMany({ testRunId: TEST_RUN_ID });
   await mongoose.disconnect();
 
   console.log(`\n=== Results: ${passed} passed, ${failed} failed ===\n`);
