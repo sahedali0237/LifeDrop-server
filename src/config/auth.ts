@@ -45,6 +45,11 @@ export const createAuthInstance = () => {
 
   const baseURL = process.env.BETTER_AUTH_URL!;
 
+  // Trusted origins for Better Auth's CSRF/origin check.
+  // baseURL (the backend itself) plus the configured frontend origin (CORS_ORIGIN)
+  // so the browser, served from localhost:3000, can call auth endpoints on localhost:5000.
+  const trustedOrigins = [baseURL, process.env.CORS_ORIGIN!].filter(Boolean);
+
   authInstance = betterAuth({
     database: mongodbAdapter(db, {
       usePlural: false,
@@ -52,6 +57,7 @@ export const createAuthInstance = () => {
     }),
     secret: process.env.BETTER_AUTH_SECRET!,
     baseURL,
+    trustedOrigins,
     emailAndPassword: {
       enabled: true,
       requireEmailVerification: false,

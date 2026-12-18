@@ -11,6 +11,9 @@ import helmet from 'helmet';
 import { validateEnv } from './config/env';
 import { connectDB } from './config/db';
 import { createAuthInstance, getAuthInstance } from './config/auth';
+import { dashboardRoutes } from './routes/dashboardRoutes';
+import { userRoutes } from './routes/userRoutes';
+import { fundingRoutes } from './routes/fundingRoutes';
 import { corsMiddleware } from './middleware/cors';
 import { errorHandler } from './middleware/error';
 
@@ -24,10 +27,6 @@ app.use(helmet());
 app.use(corsMiddleware);
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-
-app.get('/health', (_req: Request, res: Response) => {
-  res.status(200).json({ success: true, message: 'LifeDrop API is healthy' });
-});
 
 // --- Better Auth routes ---
 // Better Auth's handler uses Web API Request/Response. We adapt it to Express.
@@ -119,11 +118,9 @@ app.use(async (req: any, res: any, next: Function) => {
 });
 
 // --- API routes (mounted in Phase 2+) ---
-// app.use('/api/users', userRoutes);
-// app.use('/api/donation-requests', requestRoutes);
-// app.use('/api/funding', fundingRoutes);
-// app.use('/api/chatbot', chatbotRoutes);
-// app.use('/api/contact', contactRoutes);
+app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/users', userRoutes);
+app.use('/api/funding', fundingRoutes);
 
 // --- 404 handler ---
 app.use((_req: Request, res: Response) => {

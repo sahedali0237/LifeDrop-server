@@ -29,3 +29,12 @@ Thumbs.db
 
 # TypeScript
 *.tsbuildinfo
+# Server logs and output
+*.log
+server_output.txt
+server_test*.err
+server_test*.out
+
+# Temporary files
+*.tmp
+*.temp
