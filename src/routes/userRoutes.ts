@@ -1,8 +1,10 @@
 import { Router, Request, Response } from 'express';
-import { db } from '../config/db';
-import { USER_ROLES } from '../utils/constants';
+import * as mongoose from 'mongoose';
+import { USER_ROLES, HTTP } from '../utils/constants';
 import { authMiddleware } from '../middleware/auth';
+import { AuthenticatedRequest } from '../middleware/auth';
 
+const db = mongoose.connection;
 const router = Router();
 
 /**
@@ -52,12 +54,22 @@ router.get('/profile', authMiddleware, async (req: Request, res: Response) => {
 
 /**
  * PUT /api/users/profile
- * Updates the authenticated user's profile
+ * Updates the authenticated user's profile.
+ * Protects protected fields: role, authId, createdAt, updatedAt.
+ * Only name, bloodGroup, district, upazila can be modified.
  */
 router.put('/profile', authMiddleware, async (req: Request, res: Response) => {
   try {
     const userId = (req as any).user.id;
-    const { name, bloodGroup, district, upazila } = req.body;
+    const { name, bloodGroup, district, upazila, role } = req.body;
+
+    // Block role changes through profile update
+    if (role) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: Role cannot be changed through profile update',
+      });
+    }
 
     const usersCollection = db.collection('user');
 
@@ -80,6 +92,13 @@ router.put('/profile', authMiddleware, async (req: Request, res: Response) => {
     }
 
     const updatedUser = await usersCollection.findOne({ _id: new (require('mongoose').Types).ObjectId(userId) });
+
+    if (!updatedUser) {
+      return res.status(404).json({
+        success: false,
+        message: 'User not found',
+      });
+    }
 
     const publicUser = {
       _id: updatedUser._id.toString(),
@@ -149,6 +168,97 @@ router.get('/profile/completion', async (req: Request, res: Response) => {
     res.status(500).json({
       success: false,
       message: 'Failed to check profile completion',
+    });
+  }
+});
+
+/**
+ * POST /api/users/promote
+ * Admin promotes a donor to volunteer.
+ * Protected: only admin users can access.
+ * Prevents promoting if it would leave the system without an administrator.
+ */
+router.post('/promote', authMiddleware, async (req: Request & { user?: any }, res: Response) => {
+  try {
+    const user = (req as any).user;
+
+    // Check: only admin can promote
+    if (!user || user.role !== 'admin') {
+      return res.status(403).json({
+        success: false,
+        message: 'Insufficient permissions: admin role required',
+      });
+    }
+
+    const { targetUserId } = req.body;
+
+    if (!targetUserId) {
+      return res.status(400).json({
+        success: false,
+        message: 'Target user ID is required',
+      });
+    }
+
+    // Prevent self-promotion that would leave system without admin
+    if (targetUserId === user.id) {
+      return res.status(400).json({
+        success: false,
+        message: 'Cannot promote yourself to volunteer',
+      });
+    }
+
+    const usersCollection = db.collection('user');
+
+    // Check target user exists and is currently a donor
+    const targetUser = await usersCollection.findOne({ _id: new (require('mongoose').Types).ObjectId(targetUserId) });
+
+    if (!targetUser) {
+      return res.status(404).json({
+        success: false,
+        message: 'Target user not found',
+      });
+    }
+
+    if (targetUser.role !== 'donor') {
+      return res.status(400).json({
+        success: false,
+        message: 'Target user is not a donor',
+      });
+    }
+
+    // Since we're promoting donor→volunteer, admin count is preserved
+    // The admin constraint is about not removing YOUR own admin privileges
+
+    // Promote donor to volunteer
+    await usersCollection.updateOne(
+      { _id: new (require('mongoose').Types).ObjectId(targetUserId) },
+      { $set: { role: 'volunteer' } }
+    );
+
+    const updatedUser = await usersCollection.findOne({ _id: new (require('mongoose').Types).ObjectId(targetUserId) });
+
+    if (!updatedUser) {
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to update user role',
+      });
+    }
+
+    res.json({
+      success: true,
+      data: {
+        _id: updatedUser._id.toString(),
+        name: updatedUser.name,
+        email: updatedUser.email,
+        role: updatedUser.role,
+      },
+      message: 'User promoted from donor to volunteer successfully',
+    });
+  } catch (error) {
+    console.error('[User] Error promoting user:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to promote user',
     });
   }
 });
