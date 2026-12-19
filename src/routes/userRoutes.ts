@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { db } from '../config/db';
 import { USER_ROLES } from '../utils/constants';
+import { authMiddleware } from '../middleware/auth';
 
 const router = Router();
 
@@ -8,7 +9,7 @@ const router = Router();
  * GET /api/users/profile
  * Returns the authenticated user's profile (public-safe version)
  */
-router.get('/profile', async (req: Request, res: Response) => {
+router.get('/profile', authMiddleware, async (req: Request, res: Response) => {
   try {
     const userId = (req as any).user.id;
     const usersCollection = db.collection('user');
@@ -53,7 +54,7 @@ router.get('/profile', async (req: Request, res: Response) => {
  * PUT /api/users/profile
  * Updates the authenticated user's profile
  */
-router.put('/profile', async (req: Request, res: Response) => {
+router.put('/profile', authMiddleware, async (req: Request, res: Response) => {
   try {
     const userId = (req as any).user.id;
     const { name, bloodGroup, district, upazila } = req.body;

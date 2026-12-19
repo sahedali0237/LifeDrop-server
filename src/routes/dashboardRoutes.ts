@@ -1,14 +1,16 @@
 import { Router, Request, Response } from 'express';
 import { db } from '../config/db';
 import { USER_ROLES } from '../utils/constants';
+import { authMiddleware } from '../middleware/auth';
 
 const router = Router();
 
 /**
  * GET /api/dashboard/donor-summary
  * Returns donor's personal summary: total requests, in progress, completed
+ * Requires JWT authentication via Authorization: Bearer <token>
  */
-router.get('/donor-summary', async (req: Request, res: Response) => {
+router.get('/donor-summary', authMiddleware, async (req: Request, res: Response) => {
   try {
     const userId = (req as any).user.id;
     const requestsCollection = db.collection('donation_requests');
@@ -68,8 +70,9 @@ router.get('/donor-summary', async (req: Request, res: Response) => {
  * GET /api/dashboard/all-requests
  * Returns all donation requests (for volunteers and admins)
  * Supports filtering by status, bloodGroup, district, upazila
+ * Requires JWT authentication via Authorization: Bearer <token>
  */
-router.get('/all-requests', async (req: Request, res: Response) => {
+router.get('/all-requests', authMiddleware, async (req: Request, res: Response) => {
   try {
     const role = (req as any).user.role;
 
@@ -137,8 +140,9 @@ router.get('/all-requests', async (req: Request, res: Response) => {
 /**
  * GET /api/dashboard/all-users
  * Returns all users (for admin only)
+ * Requires JWT authentication via Authorization: Bearer <token>
  */
-router.get('/all-users', async (req: Request, res: Response) => {
+router.get('/all-users', authMiddleware, async (req: Request, res: Response) => {
   try {
     const role = (req as any).user.role;
     if (role !== 'admin') {
@@ -186,8 +190,9 @@ router.get('/all-users', async (req: Request, res: Response) => {
 /**
  * GET /api/dashboard/funding
  * Returns funding statistics
+ * Requires JWT authentication via Authorization: Bearer <token>
  */
-router.get('/funding', async (req: Request, res: Response) => {
+router.get('/funding', authMiddleware, async (req: Request, res: Response) => {
   try {
     const role = (req as any).user.role;
     const fundingCollection = db.collection('funding');
