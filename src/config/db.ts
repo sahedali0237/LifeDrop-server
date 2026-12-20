@@ -25,6 +25,8 @@ export const connectDB = async (): Promise<void> => {
   }
 };
 
+export const db = mongoose.connection;
+
 export const disconnectDB = async (): Promise<void> => {
   if (isConnected) {
     await mongoose.connection.close();

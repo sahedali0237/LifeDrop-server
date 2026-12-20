@@ -1,7 +1,0 @@
-◇ injected env (0) from .env
-[DB] MongoDB connected successfully
-[2m2026-12-16T19:00:26.459Z[0m [33mWARN[0m [1m[Better Auth]:[0m [better-auth] Warning: your BETTER_AUTH_SECRET should be at least 32 characters long for adequate security. Generate one with `npx auth secret` or `openssl rand -base64 32`.
-[2m2026-12-16T19:00:26.460Z[0m [33mWARN[0m [1m[Better Auth]:[0m [better-auth] Warning: your BETTER_AUTH_SECRET appears low-entropy. Use a randomly generated secret for production.
-[Server] LifeDrop backend running on http://localhost:5000
-[Server] Environment: development
-[Server] Health check: http://localhost:5000/health

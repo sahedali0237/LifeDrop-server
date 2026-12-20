@@ -14,6 +14,7 @@ import { createAuthInstance, getAuthInstance } from './config/auth';
 import { dashboardRoutes } from './routes/dashboardRoutes';
 import { userRoutes } from './routes/userRoutes';
 import { fundingRoutes } from './routes/fundingRoutes';
+import { requestRoutes } from './routes/requestRoutes';
 import { corsMiddleware } from './middleware/cors';
 import { errorHandler } from './middleware/error';
 
@@ -121,6 +122,12 @@ app.use(async (req: any, res: any, next: Function) => {
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/funding', fundingRoutes);
+app.use('/api/requests', requestRoutes);
+
+// --- Health check ---
+app.get('/health', (_req: Request, res: Response) => {
+  res.json({ success: true });
+});
 
 // --- 404 handler ---
 app.use((_req: Request, res: Response) => {

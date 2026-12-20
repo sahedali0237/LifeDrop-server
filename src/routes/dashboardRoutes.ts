@@ -204,7 +204,7 @@ router.get('/funding', authMiddleware, async (req: Request, res: Response) => {
       filter.userId = (req as any).user.id;
     }
 
-    const [totalAmount, totalContributors, currency] = await Promise.all([
+    const [totalAmount, totalContributors] = await Promise.all([
       fundingCollection.countDocuments(filter),
       fundingCollection.countDocuments(filter),
     ]);

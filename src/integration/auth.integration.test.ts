@@ -390,7 +390,7 @@ async function cleanupTestData(testUri: string): Promise<void> {
   try {
     await mongoose.connect(testUri);
     connected = true;
-    const db = mongoose.connection.db!;
+    const db = mongoose.connection.db;
     if (db.databaseName !== EXPECTED_TEST_DB_NAME) {
       throw new Error(
         `Refusing cleanup: connected to "${db.databaseName}", expected "${EXPECTED_TEST_DB_NAME}"`,

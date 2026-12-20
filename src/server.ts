@@ -1,4 +1,3 @@
-
 /**
  * Server entry point.
  * Connects to MongoDB, then starts the Express server on the configured port.
