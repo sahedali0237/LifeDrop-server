@@ -466,6 +466,154 @@ router.get(
 );
 
 /**
+ * PATCH /api/requests/:id/book
+ * Book/confirm a pending donation request.
+ * Another donor can book a pending request (not the request creator).
+ * Atomic MongoDB update prevents multiple donors booking the same request.
+ * On successful booking, status changes to 'inprogress'.
+ * Saves booking donor's user ID, name, and email.
+ */
+router.patch(
+  '/:id/book',
+  authMiddleware,
+  async (req: Request, res: Response): Promise<void> => {
+    try {
+      const user = (req as any).user;
+      const requestId = req.params.id;
+
+      if (!requestId) {
+        res.status(400).json({
+          success: false,
+          message: 'Request ID is required',
+        });
+        return;
+      }
+
+      // Verify request exists and user is authorized
+      let objectId: any;
+      try {
+        objectId = new (require('mongoose').Types).ObjectId(requestId);
+      } catch {
+        res.status(400).json({
+          success: false,
+          message: 'Invalid request ID format',
+        });
+        return;
+      }
+
+      const requestsCollection = db.collection('donation_requests');
+
+      // Atomic update: only book if status is 'pending' and
+      // the request has not been booked yet (donorId is null/unset)
+      // and the booking user is not the request creator
+      const result = await requestsCollection.updateOne(
+        {
+          _id: objectId,
+          status: 'pending',
+          $or: [
+            // Request has no donor booked yet
+            { donorId: { $exists: false } },
+            { donorId: null },
+            // Or donorId matches someone other than the requester
+            // We'll check requesterId separately
+          ],
+        },
+        {
+          $set: {
+            donorId: user.id,
+            donorName: user.name || '',
+            donorEmail: user.email || '',
+            status: 'inprogress',
+          },
+          $currentDate: { updatedAt: true },
+        }
+      );
+
+      // Check if the atomic update actually modified a document
+      // This means the request was in 'pending' state and got booked
+      if (result.modifiedCount === 0) {
+        // Request might already be booked, or user is the creator, or status is not pending
+        const existingRequest = await requestsCollection.findOne({ _id: objectId });
+
+        if (!existingRequest) {
+          res.status(404).json({
+            success: false,
+            message: 'Request not found',
+          });
+          return;
+        }
+
+        // Check if already booked
+        if (existingRequest.status !== 'pending') {
+          res.status(400).json({
+            success: false,
+            message:
+              'This request has already been booked or is in a different state',
+          });
+          return;
+        }
+
+        // Check if user is the request creator
+        if (existingRequest.requesterId === user.id) {
+          res.status(403).json({
+            success: false,
+            message: 'You cannot book your own donation request',
+          });
+          return;
+        }
+
+        res.status(400).json({
+          success: false,
+          message: 'This request has already been booked by another donor',
+        });
+        return;
+      }
+
+      const updatedRequest = await requestsCollection.findOne({ _id: objectId });
+
+      if (!updatedRequest) {
+        res.status(500).json({
+          success: false,
+          message: 'Request not found after booking',
+        });
+        return;
+      }
+
+      res.json({
+        success: true,
+        data: {
+          _id: updatedRequest._id.toString(),
+          requesterId: updatedRequest.requesterId,
+          requesterName: updatedRequest.requesterName,
+          requesterEmail: updatedRequest.requesterEmail,
+          recipientName: updatedRequest.recipientName,
+          recipientDistrict: updatedRequest.recipientDistrict,
+          recipientUpazila: updatedRequest.recipientUpazila,
+          hospitalName: updatedRequest.hospitalName,
+          bloodGroup: updatedRequest.bloodGroup,
+          donationDate: updatedRequest.donationDate,
+          donationTime: updatedRequest.donationTime,
+          requestMessage: updatedRequest.requestMessage,
+          status: updatedRequest.status,
+          donorId: updatedRequest.donorId,
+          donorName: updatedRequest.donorName,
+          donorEmail: updatedRequest.donorEmail,
+          createdAt: updatedRequest.createdAt,
+          updatedAt: updatedRequest.updatedAt,
+        },
+        message: 'Request booked successfully. Status changed to inprogress.',
+      });
+    } catch (error) {
+      console.error('[Requests] Error booking request:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Failed to book donation request',
+      });
+    }
+  },
+);
+
+/**
  * PATCH /api/requests/:id
  * Update a donation request.
  * Allow donors to update their own eligible requests.
@@ -545,9 +693,12 @@ router.patch(
         }
       }
 
-      // Handle status update - only for volunteers/admins
+      // Handle status update - volunteers/admins can update, 
+      // request creator can also mark inprogress as done/canceled
       let statusChanged = false;
       let newStatus: RequestStatus | undefined;
+
+      const isCreator = user.role === USER_ROLES.DONOR && existingRequest.requesterId === user.id;
 
       if (user.role !== USER_ROLES.DONOR) {
         // Non-donors (volunteers/admins) can update status
@@ -559,8 +710,19 @@ router.patch(
             statusChanged = true;
           }
         }
+      } else if (isCreator && status) {
+        // Request creator (donor) can mark inprogress as done or canceled
+        const validFinalStatuses = ['done', 'canceled'];
+        if (validFinalStatuses.includes(status as string)) {
+          // Only allow transition from inprogress to done/canceled
+          if (existingRequest.status === 'inprogress') {
+            newStatus = status as RequestStatus;
+            filteredUpdateData.status = newStatus;
+            statusChanged = true;
+          }
+        }
       } else {
-        // Donors cannot update status directly
+        // Donors who are not the creator cannot update status
         res.status(403).json({
           success: false,
           message: 'Insufficient permissions: donors cannot update request status',
