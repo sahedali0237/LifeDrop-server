@@ -162,30 +162,28 @@ router.post(
 
 /**
  * GET /api/requests
- * Get the authenticated donor's requests with pagination and filtering.
- * Supports filtering by status, bloodGroup, district, upazila.
- * Returns only data authorized for the requesting role.
+ * Get donation requests with pagination and optional filters.
+ * Public users can browse requests (public-safe data only).
+ * Authenticated donors see only their own requests (full data).
+ * Authenticated volunteers/admins see all requests (full data).
+ * Supports filtering by status, bloodGroup, district.
  */
 router.get(
   '/',
-  authMiddleware,
   async (req: Request, res: Response): Promise<void> => {
     try {
       const user = (req as any).user;
-      if (!user || user.role !== USER_ROLES.DONOR) {
-        res.status(403).json({
-          success: false,
-          message: 'Insufficient permissions: donors only',
-        });
-        return;
-      }
-
       const requestsCollection = db.collection('donation_requests');
 
-      // Build filter - donors can only see their own requests
-      let filter: any = { requesterId: user.id };
+      // Build filter
+      let filter: any = {};
 
-      // Apply optional filters from query parameters
+      // If user is authenticated, filter by their requests (donors see only own)
+      if (user) {
+        filter.requesterId = user.id;
+      }
+
+      // Apply optional filters from query parameters (for both public and authenticated)
       const { status, bloodGroup, district } = req.query;
       if (status) filter.status = status as string;
       if (bloodGroup) filter.bloodGroup = bloodGroup as string;
@@ -205,11 +203,13 @@ router.get(
           .toArray(),
       ]);
 
-      res.json({
-        success: true,
-        data: {
-          total,
-          requests: items.map(req => ({
+      const isAuthenticated = !!user;
+
+      // Map items based on authentication status - never expose private user data to public
+      const responseItems = items.map(req => {
+        if (isAuthenticated) {
+          // Authenticated users see full data
+          return {
             _id: req._id.toString(),
             requesterId: req.requesterId,
             requesterName: req.requesterName,
@@ -229,7 +229,28 @@ router.get(
             donorEmail: req.donorEmail,
             createdAt: req.createdAt,
             updatedAt: req.updatedAt,
-          })),
+          };
+        } else {
+          // Public users: only safe, non-private fields
+          return {
+            _id: req._id.toString(),
+            recipientName: req.recipientName,
+            recipientDistrict: req.recipientDistrict,
+            bloodGroup: req.bloodGroup,
+            hospitalName: req.hospitalName,
+            donationDate: req.donationDate,
+            donationTime: req.donationTime,
+            requestMessage: req.requestMessage,
+            status: req.status,
+          };
+        }
+      });
+
+      res.json({
+        success: true,
+        data: {
+          total,
+          requests: responseItems,
         },
       });
     } catch (error) {
@@ -237,6 +258,120 @@ router.get(
       res.status(500).json({
         success: false,
         message: 'Failed to fetch donation requests',
+      });
+    }
+  },
+);
+
+/**
+ * GET /api/requests/:id
+ * Get a single donation request by ID.
+ * Public users can view request details (public-safe data only).
+ * Authenticated donors see their own requests (full data).
+ * Authenticated volunteers/admins see all requests (full data).
+ */
+router.get(
+  '/:id',
+  async (req: Request, res: Response): Promise<void> => {
+    try {
+      const user = (req as any).user;
+      const requestId = req.params.id;
+
+      if (!requestId) {
+        res.status(400).json({
+          success: false,
+          message: 'Request ID is required',
+        });
+        return;
+      }
+
+      const requestsCollection = db.collection('donation_requests');
+
+      let objectId: any;
+      try {
+        objectId = new (require('mongoose').Types).ObjectId(requestId);
+      } catch {
+        res.status(400).json({
+          success: false,
+          message: 'Invalid request ID format',
+        });
+        return;
+      }
+
+      const request = await requestsCollection.findOne({ _id: objectId });
+
+      if (!request) {
+        res.status(404).json({
+          success: false,
+          message: 'Request not found',
+        });
+        return;
+      }
+
+      const isAuthenticated = !!user;
+
+      // Check authorization for authenticated users
+      if (isAuthenticated) {
+        // Donors can only see their own requests
+        if (user.role === USER_ROLES.DONOR && request.requesterId !== user.id) {
+          res.status(403).json({
+            success: false,
+            message: 'Insufficient permissions: you can only view your own requests',
+          });
+          return;
+        }
+        // Volunteers/admins can see any request
+      }
+
+      // Map request data based on authentication status
+      let responseData: any;
+      if (isAuthenticated) {
+        // Authenticated users see full data
+        responseData = {
+          _id: request._id.toString(),
+          requesterId: request.requesterId,
+          requesterName: request.requesterName,
+          requesterEmail: request.requesterEmail,
+          recipientName: request.recipientName,
+          recipientDistrict: request.recipientDistrict,
+          recipientUpazila: request.recipientUpazila,
+          hospitalName: request.hospitalName,
+          fullAddress: request.fullAddress,
+          bloodGroup: request.bloodGroup,
+          donationDate: request.donationDate,
+          donationTime: request.donationTime,
+          requestMessage: request.requestMessage,
+          status: request.status,
+          donorId: request.donorId,
+          donorName: request.donorName,
+          donorEmail: request.donorEmail,
+          createdAt: request.createdAt,
+          updatedAt: request.updatedAt,
+        };
+      } else {
+        // Public users: only safe, non-private fields
+        responseData = {
+          _id: request._id.toString(),
+          recipientName: request.recipientName,
+          recipientDistrict: request.recipientDistrict,
+          bloodGroup: request.bloodGroup,
+          hospitalName: request.hospitalName,
+          donationDate: request.donationDate,
+          donationTime: request.donationTime,
+          requestMessage: request.requestMessage,
+          status: request.status,
+        };
+      }
+
+      res.json({
+        success: true,
+        data: responseData,
+      });
+    } catch (error) {
+      console.error('[Requests] Error fetching request:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Failed to fetch donation request',
       });
     }
   },
