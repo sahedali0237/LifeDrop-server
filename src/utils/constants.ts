@@ -30,6 +30,26 @@ export const REQUEST_STATUS = {
 
 export type RequestStatus = (typeof REQUEST_STATUS)[keyof typeof REQUEST_STATUS];
 
+/**
+ * Allowed donation request status transitions.
+ * Workflow: pending → inprogress → done, with cancellation allowed
+ * from pending and inprogress. `done` and `canceled` are terminal.
+ */
+export const REQUEST_STATUS_TRANSITIONS: Record<RequestStatus, readonly RequestStatus[]> = {
+  [REQUEST_STATUS.PENDING]: [REQUEST_STATUS.INPROGRESS, REQUEST_STATUS.CANCELED],
+  [REQUEST_STATUS.INPROGRESS]: [REQUEST_STATUS.DONE, REQUEST_STATUS.CANCELED],
+  [REQUEST_STATUS.DONE]: [],
+  [REQUEST_STATUS.CANCELED]: [],
+};
+
+/** Returns true when `from` → `to` is a permitted status transition. */
+export const canTransitionRequestStatus = (from: string, to: string): boolean => {
+  const allowed = (
+    REQUEST_STATUS_TRANSITIONS as Record<string, readonly string[]>
+  )[from];
+  return Array.isArray(allowed) && allowed.includes(to);
+};
+
 /** Supported blood groups */
 export const BLOOD_GROUPS = [
   'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-',

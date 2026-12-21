@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { db, mongoose } from '../config/db';
-import { USER_ROLES, USER_STATUS, REQUEST_STATUS } from '../utils/constants';
+import { USER_ROLES, USER_STATUS, REQUEST_STATUS, canTransitionRequestStatus } from '../utils/constants';
 import { authMiddleware } from '../middleware/auth';
 import { authorize } from '../middleware/rbac';
 import { blockedCheck } from '../middleware/blocked';
@@ -276,15 +276,36 @@ router.patch(
 
     try {
       const requestsCollection = db.collection('donation_requests');
+      const existing = await requestsCollection.findOne({ _id: objectId });
+      if (!existing) {
+        res.status(HTTP.NOT_FOUND).json({
+          success: false,
+          message: 'Request not found',
+        });
+        return;
+      }
+
+      // Enforce the status workflow: pending → inprogress → done,
+      // cancellation allowed from pending/inprogress. done/canceled are terminal.
+      if (!canTransitionRequestStatus(existing.status, status)) {
+        res.status(HTTP.BAD_REQUEST).json({
+          success: false,
+          message: `Invalid status transition: ${existing.status} → ${status}. Allowed: pending → inprogress/canceled, inprogress → done/canceled.`,
+        });
+        return;
+      }
+
+      // Atomic update guarded by the current status so concurrent writers
+      // cannot bypass the transition check.
       const result = await requestsCollection.updateOne(
-        { _id: objectId },
+        { _id: objectId, status: existing.status },
         { $set: { status, updatedAt: new Date() } },
       );
 
       if (result.matchedCount === 0) {
-        res.status(HTTP.NOT_FOUND).json({
+        res.status(HTTP.BAD_REQUEST).json({
           success: false,
-          message: 'Request not found',
+          message: 'Request status changed concurrently; transition no longer valid',
         });
         return;
       }
@@ -412,15 +433,34 @@ router.delete(
 
     try {
       const requestsCollection = db.collection('donation_requests');
+      const existing = await requestsCollection.findOne({ _id: objectId });
+      if (!existing) {
+        res.status(HTTP.NOT_FOUND).json({
+          success: false,
+          message: 'Request not found',
+        });
+        return;
+      }
+
+      // Only pending/inprogress requests can be canceled; done/canceled are terminal.
+      if (!canTransitionRequestStatus(existing.status, REQUEST_STATUS.CANCELED)) {
+        res.status(HTTP.BAD_REQUEST).json({
+          success: false,
+          message: `Request is already ${existing.status} and can no longer be canceled`,
+        });
+        return;
+      }
+
+      // Atomic update guarded by the current status.
       const result = await requestsCollection.updateOne(
-        { _id: objectId },
+        { _id: objectId, status: existing.status },
         { $set: { status: REQUEST_STATUS.CANCELED, updatedAt: new Date() } },
       );
 
       if (result.matchedCount === 0) {
-        res.status(HTTP.NOT_FOUND).json({
+        res.status(HTTP.BAD_REQUEST).json({
           success: false,
-          message: 'Request not found',
+          message: 'Request status changed concurrently; cancel is no longer valid',
         });
         return;
       }

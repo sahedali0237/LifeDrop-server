@@ -3,7 +3,7 @@ import { db, mongoose } from '../config/db';
 import { authMiddleware, optionalAuthMiddleware } from '../middleware/auth';
 import { blockedCheck } from '../middleware/blocked';
 import { USER_ROLES } from '../utils/constants';
-import { REQUEST_STATUS, RequestStatus } from '../utils/constants';
+import { REQUEST_STATUS, RequestStatus, canTransitionRequestStatus } from '../utils/constants';
 import { HTTP } from '../utils/constants';
 
 const router = Router();
@@ -356,11 +356,34 @@ router.get(
           isRequester ||
           isDonorBooked;
 
+        // Resolve the requester's current name/email from the user collection
+        // so the details page always shows the creator's real name, not a
+        // denormalized snapshot. The requesterId field is the authoritative
+        // link to the creating user.
+        let resolvedRequesterName = request.requesterName;
+        let resolvedRequesterEmail = request.requesterEmail;
+
+        if (request.requesterId) {
+          const usersCollection = db.collection('user');
+          let requesterDoc: any = null;
+          try {
+            requesterDoc = await usersCollection.findOne({
+              _id: new mongoose.Types.ObjectId(request.requesterId),
+            });
+          } catch {
+            requesterDoc = null;
+          }
+          if (requesterDoc) {
+            resolvedRequesterName = requesterDoc.name || resolvedRequesterName;
+            resolvedRequesterEmail = requesterDoc.email || resolvedRequesterEmail;
+          }
+        }
+
         responseData = {
           _id: request._id.toString(),
           requesterId: request.requesterId,
-          requesterName: request.requesterName,
-          requesterEmail: request.requesterEmail,
+          requesterName: resolvedRequesterName,
+          requesterEmail: resolvedRequesterEmail,
           recipientName: request.recipientName,
           recipientDistrict: request.recipientDistrict,
           recipientUpazila: request.recipientUpazila,
@@ -375,7 +398,9 @@ router.get(
           donorName: request.donorName,
           donorEmail: request.donorEmail,
           donorPhone: canManage ? request.donorPhone : undefined,
-          contactNumber: request.contactNumber,
+          // Support legacy records where the contact number was stored under
+          // the "phone" key instead of "contactNumber".
+          contactNumber: request.contactNumber ?? request.phone,
           createdAt: request.createdAt,
           updatedAt: request.updatedAt,
         };
@@ -818,16 +843,13 @@ router.patch(
           }
         }
 
-        // Donors may only mark an in-progress request as done or canceled.
+        // Request creators manage their own request status following the
+        // workflow: pending → inprogress → done, cancel from pending/inprogress.
         if (status !== undefined) {
-          const validFinalStatuses = ['done', 'canceled'];
-          if (
-            !validFinalStatuses.includes(status) ||
-            existingRequest.status !== 'inprogress'
-          ) {
+          if (!canTransitionRequestStatus(existingRequest.status, status)) {
             res.status(400).json({
               success: false,
-              message: 'Donors can only mark in-progress requests as done or canceled',
+              message: `Invalid status transition: ${existingRequest.status} → ${status}. Allowed: pending → inprogress/canceled, inprogress → done/canceled.`,
             });
             return;
           }
@@ -853,6 +875,13 @@ router.patch(
           res.status(400).json({
             success: false,
             message: 'Status is required',
+          });
+          return;
+        }
+        if (!canTransitionRequestStatus(existingRequest.status, status)) {
+          res.status(400).json({
+            success: false,
+            message: `Invalid status transition: ${existingRequest.status} → ${status}. Allowed: pending → inprogress/canceled, inprogress → done/canceled.`,
           });
           return;
         }
@@ -981,10 +1010,20 @@ router.delete(
         return;
       }
 
+      // Only pending/inprogress requests can be canceled; done/canceled are terminal.
+      if (!canTransitionRequestStatus(existingRequest.status, REQUEST_STATUS.CANCELED)) {
+        res.status(400).json({
+          success: false,
+          message: `Request is already ${existingRequest.status} and can no longer be canceled`,
+        });
+        return;
+      }
+
       // Soft deletion: set status to 'canceled' instead of hard delete
-      // This respects existing payment, funding and assignment relationships
+      // This respects existing payment, funding and assignment relationships.
+      // Guarded by current status so concurrent writers cannot bypass the check.
       const result = await requestsCollection.updateOne(
-        { _id: objectId },
+        { _id: objectId, status: existingRequest.status },
         { $set: { status: 'canceled', updatedAt: new Date() } }
       );
 

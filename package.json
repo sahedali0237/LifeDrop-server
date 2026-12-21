@@ -9,9 +9,10 @@
     "start": "node dist/server.js",
     "test": "echo \"Error: no test specified\" && exit 1",
     "test:middleware": "npx tsx src/middleware/auth.test.ts",
+    "test:workflow": "npx tsx src/utils/constants.test.ts",
     "test:jwt": "npx tsx src/utils/jwt-verify.test.ts",
     "test:integration": "npx tsx src/integration/auth.integration.test.ts",
-    "test:safe": "npm run test:middleware && npm run test:jwt && npm run test:integration"
+    "test:safe": "npm run test:middleware && npm run test:workflow && npm run test:jwt && npm run test:integration"
   },
   "keywords": [],
   "author": "",
