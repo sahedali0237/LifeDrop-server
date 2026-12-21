@@ -24,26 +24,38 @@ router.get('/stats', authMiddleware, blockedCheck, async (req: Request, res: Res
     const role = user.role;
     const fundingCollection = db.collection('funding');
 
-    let filter: any = {};
+    let filter: any = { paymentStatus: 'paid' };
 
     if (role !== 'admin') {
       // Non-admins only see their own funding
       filter.userId = userId;
     }
 
-    const allFunding = await fundingCollection.find(filter).toArray();
+    const paidFunding = await fundingCollection.find(filter).toArray();
 
-    const total = allFunding.reduce((sum, f) => sum + f.amount, 0);
-    const currencyVal = allFunding.length > 0 ? allFunding[0].currency : 'BDT';
-    const totalContributors = new Set(allFunding.map(f => f.userId)).size;
+    // Sum paid funding per currency so BDT and USD stay separate
+    // (consistent with /api/dashboard/stats and /api/dashboard/overview).
+    const toFiniteAmount = (value: unknown): number => {
+      const parsed = Number(value);
+      return Number.isFinite(parsed) ? parsed : 0;
+    };
+    const fundingTotals: Record<string, number> = {};
+    for (const f of paidFunding) {
+      const cur = f.currency || 'BDT';
+      fundingTotals[cur] = (fundingTotals[cur] ?? 0) + toFiniteAmount(f.amount);
+    }
+
+    const totalContributors = new Set(paidFunding.map(f => f.userId)).size;
 
     res.json({
       success: true,
       data: {
-        total,
+        total: fundingTotals['BDT'] ?? 0,
         totalContributors,
-        currency: currencyVal,
-        transactions: allFunding.length,
+        currency: 'BDT',
+        totalFundingBDT: fundingTotals['BDT'] ?? 0,
+        totalFundingUSD: fundingTotals['USD'] ?? 0,
+        transactions: paidFunding.length,
       },
     });
   } catch (error) {

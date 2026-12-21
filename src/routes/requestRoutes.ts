@@ -36,14 +36,8 @@ router.post(
         return;
       }
 
-      // Check if user is a donor (only donors can create requests)
-      if (user.role !== USER_ROLES.DONOR) {
-        res.status(403).json({
-          success: false,
-          message: 'Insufficient permissions: only donors can create requests',
-        });
-        return;
-      }
+      // All authenticated roles (donor, volunteer, admin) can create requests.
+      // The backend associates the request with the authenticated user via requesterId.
 
       const {
         recipientName,
@@ -761,16 +755,11 @@ router.patch(
         return;
       }
 
-      // Check authorization: donors can only update their own requests
-      if (user.role === USER_ROLES.DONOR && existingRequest.requesterId !== user.id) {
-        res.status(403).json({
-          success: false,
-          message: 'Insufficient permissions: you can only update your own requests',
-        });
-        return;
-      }
+      // Check authorization: any user who is the request creator may update their own request.
+// Donors who are not the creator cannot update other users' requests.
+      // Volunteers/admins who are not the creator may only update status.
+      const isCreator = existingRequest.requesterId === user.id;
 
-      // Volunteers and admins can update status, but with restrictions
       const { status, ...updateData } = req.body;
 
       // Validate status value when supplied
@@ -817,7 +806,7 @@ router.patch(
       }
 
       // Validate permitted fields for update
-      // Only certain fields can be updated by donors
+      // Only certain fields can be updated by request creators
       const permittedUpdateFields = [
         'recipientName',
         'recipientDistrict',
@@ -832,11 +821,9 @@ router.patch(
       ];
 
       const filteredUpdateData: any = {};
-      const isCreator =
-        user.role === USER_ROLES.DONOR && existingRequest.requesterId === user.id;
 
       if (isCreator) {
-        // Donors editing their own request may modify allowed request fields.
+        // Creators (any role) may edit permitted request fields and manage status.
         for (const key of permittedUpdateFields) {
           if (updateData[key] !== undefined) {
             filteredUpdateData[key] = updateData[key];
@@ -863,7 +850,7 @@ router.patch(
         });
         return;
       } else {
-        // Volunteers/admins on this route may only update status.
+        // Volunteers/admins who are not the creator may only update status.
         if (Object.keys(updateData).length > 0) {
           res.status(403).json({
             success: false,
@@ -994,7 +981,7 @@ router.delete(
       }
 
       // Check authorization: donors can only cancel their own requests.
-      // Volunteers cannot delete requests; admins use the dashboard endpoint.
+// Volunteers and admins can cancel their own requests.
       if (user.role === USER_ROLES.DONOR && existingRequest.requesterId !== user.id) {
         res.status(403).json({
           success: false,
@@ -1002,10 +989,10 @@ router.delete(
         });
         return;
       }
-      if (user.role === USER_ROLES.VOLUNTEER) {
+      if (user.role === USER_ROLES.VOLUNTEER && existingRequest.requesterId !== user.id) {
         res.status(403).json({
           success: false,
-          message: 'Insufficient permissions: volunteers cannot delete requests',
+          message: 'Insufficient permissions: you can only cancel your own requests',
         });
         return;
       }

@@ -37,6 +37,12 @@ const toObjectId = (value: unknown): mongoose.Types.ObjectId | null => {
   return new mongoose.Types.ObjectId(value);
 };
 
+/** Normalize an unknown funding amount to a finite number; anything else counts as 0. */
+const toFiniteAmount = (value: unknown): number => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
 const escapeRegex = (value: string): string =>
   value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -127,32 +133,36 @@ router.get(
       const fundingCollection = db.collection('funding');
       const requestsCollection = db.collection('donation_requests');
 
+      // Successful/paid funding: group by currency so BDT and USD stay separate.
       const [totalDonors, totalRequests, funding] = await Promise.all([
         usersCollection.countDocuments({ role: USER_ROLES.DONOR }),
         requestsCollection.countDocuments({}),
         fundingCollection
           .aggregate([
-            { $match: { paymentStatus: 'successful' } },
+            { $match: { paymentStatus: { $in: ['successful', 'paid'] } } },
             {
               $group: {
-                _id: null,
+                _id: '$currency',
                 total: { $sum: { $ifNull: ['$amount', 0] } },
-                currency: { $first: '$currency' },
               },
             },
           ])
           .toArray(),
       ]);
 
-      const totalFunding = funding[0]?.total ?? 0;
-      const currency = funding[0]?.currency ?? 'BDT';
+      const fundingTotals: Record<string, number> = {};
+      for (const row of funding as Array<{ _id: string | null; total: number }>) {
+        if (row._id) fundingTotals[row._id] = toFiniteAmount(row.total);
+      }
+      const totalFundingBDT = fundingTotals['BDT'] ?? 0;
+      const totalFundingUSD = fundingTotals['USD'] ?? 0;
 
       res.json({
         success: true,
         data: {
           totalDonors,
-          totalFunding,
-          currency,
+          totalFundingBDT,
+          totalFundingUSD,
           totalRequests,
         },
       });
@@ -734,8 +744,8 @@ interface OverviewData {
     count: number;
     date: string;
   }>;
-  totalFunding: number;
-  currency: string;
+  totalFundingBDT: number;
+  totalFundingUSD: number;
 }
 
 router.get(
@@ -794,19 +804,24 @@ router.get(
       });
 
       const successfulFunding = await fundingCollection
-        .find({ paymentStatus: 'successful' })
+        .find({ paymentStatus: { $in: ['successful', 'paid'] } })
         .toArray();
 
-      const totalFunding = successfulFunding.reduce((sum, f) => sum + f.amount, 0);
-      const currency = successfulFunding.length > 0 ? successfulFunding[0].currency : 'BDT';
+      const fundingTotals: Record<string, number> = {};
+      for (const f of successfulFunding) {
+        const cur = f.currency || 'BDT';
+        fundingTotals[cur] = (fundingTotals[cur] ?? 0) + toFiniteAmount(f.amount);
+      }
+      const totalFundingBDT = fundingTotals['BDT'] ?? 0;
+      const totalFundingUSD = fundingTotals['USD'] ?? 0;
 
       res.json({
         success: true,
         data: {
           totals: { totalRequests: total, statusCounts: statusCountsMap },
           weeklyCounts,
-          totalFunding,
-          currency,
+          totalFundingBDT,
+          totalFundingUSD,
         },
       });
     } catch (error) {

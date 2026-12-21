@@ -96,9 +96,8 @@ required variable is missing.
 
 | Variable | Purpose |
 |----------|---------|
-| `SSLCOMMERZ_STORE_ID` | Phase 5: payments |
-| `SSLCOMMERZ_STORE_PASSWORD` | Phase 5: payments |
-| `SSLCOMMERZ_BASE_URL` | Phase 5: payments |
+| `STRIPE_SECRET_KEY` | Phase 5: payments |
+| `STRIPE_WEBHOOK_SECRET` | Phase 5: payment webhook |
 | `OPENAI_API_KEY` | Phase 5: AI chatbot |
 | `IMAGEBB_API_KEY` | Phase 2: avatar upload |
 
@@ -218,8 +217,8 @@ for future phases.
 
 #### Funding
 - `GET /api/funding`
-- `POST /api/funding/checkout`
-- `POST /api/funding/webhook` — provider signature verification
+- `POST /api/funding/checkout` — Stripe Checkout session creation (planned)
+- `POST /api/funding/webhook` — Stripe webhook signature verification, event-ID deduplication (planned)
 - `GET /api/funding/summary` — admin/volunteer dashboard
 
 #### Dashboard

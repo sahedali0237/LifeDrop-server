@@ -16,9 +16,9 @@ const requiredEnv = [
 
 // Phase 1: the above are required to start the backend.
 // The following are optional for Phase 1 and only required for later integrations:
-// - SSLCOMMERZ_STORE_ID, SSLCOMMERZ_STORE_PASSWORD  (Phase 5: payments)
-// - OPENAI_API_KEY                                   (Phase 5: AI chatbot)
-// - IMAGEBB_API_KEY                                  (Phase 2: avatar upload)
+// - STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET  (Phase 5: payments)
+// - OPENAI_API_KEY                             (Phase 5: AI chatbot)
+// - IMAGEBB_API_KEY                            (Phase 2: avatar upload)
 
 export const validateEnv = (): void => {
   const missing: string[] = [];
