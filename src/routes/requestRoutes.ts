@@ -1,13 +1,18 @@
 import { Router, Request, Response } from 'express';
-import { db } from '../config/db';
-import { authMiddleware } from '../middleware/auth';
-import { rbac } from '../middleware/rbac';
+import { db, mongoose } from '../config/db';
+import { authMiddleware, optionalAuthMiddleware } from '../middleware/auth';
+import { blockedCheck } from '../middleware/blocked';
 import { USER_ROLES } from '../utils/constants';
 import { REQUEST_STATUS, RequestStatus } from '../utils/constants';
-import { AppError } from '../utils/app-error';
 import { HTTP } from '../utils/constants';
 
 const router = Router();
+
+/** Protected mutations require a valid JWT and a non-blocked account. */
+const requireBlockedAuth = [authMiddleware, blockedCheck];
+
+const VALID_BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+const VALID_REQUEST_STATUSES = Object.values(REQUEST_STATUS) as string[];
 
 /**
  * POST /api/requests
@@ -19,7 +24,7 @@ const router = Router();
  */
 router.post(
   '/',
-  authMiddleware,
+  ...requireBlockedAuth,
   async (req: Request, res: Response): Promise<void> => {
     try {
       const user = (req as any).user;
@@ -50,7 +55,18 @@ router.post(
         donationTime,
         requestMessage,
         fullAddress,
+        contactNumber,
       } = req.body;
+
+      // Validate contact number format if provided
+      const contactNumberRegex = /^(?:\+88)?01[3-9][0-9]{8}$/;
+      if (contactNumber && !contactNumberRegex.test(contactNumber)) {
+        res.status(400).json({
+          success: false,
+          message: 'Invalid contact number format. Expected format: 01XXXXXXXXX or +8801XXXXXXXXX',
+        });
+        return;
+      }
 
       // Validate required fields
       if (!recipientName) {
@@ -102,10 +118,16 @@ router.post(
         });
         return;
       }
+      if (!contactNumber) {
+        res.status(400).json({
+          success: false,
+          message: 'Contact number is required',
+        });
+        return;
+      }
 
       // Validate blood group
-      const validBloodGroups = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
-      if (!validBloodGroups.includes(bloodGroup)) {
+      if (!VALID_BLOOD_GROUPS.includes(bloodGroup)) {
         res.status(400).json({
           success: false,
           message: 'Invalid blood group',
@@ -133,9 +155,7 @@ router.post(
         requestMessage: requestMessage || '',
         fullAddress: fullAddress || '',
         status,
-        donorId: user.id,
-        donorName: user.name || '',
-        donorEmail: user.email || '',
+        contactNumber: contactNumber || undefined,
         createdAt: new Date(),
         updatedAt: new Date(),
       };
@@ -164,24 +184,20 @@ router.post(
  * GET /api/requests
  * Get donation requests with pagination and optional filters.
  * Public users can browse requests (public-safe data only).
- * Authenticated donors see only their own requests (full data).
- * Authenticated volunteers/admins see all requests (full data).
+ * Authenticated active users see full data (donorPhone is only exposed to
+ * the requester, booked donor, volunteers and admins).
  * Supports filtering by status, bloodGroup, district.
  */
 router.get(
   '/',
+  optionalAuthMiddleware,
   async (req: Request, res: Response): Promise<void> => {
     try {
       const user = (req as any).user;
       const requestsCollection = db.collection('donation_requests');
 
       // Build filter
-      let filter: any = {};
-
-      // If user is authenticated, filter by their requests (donors see only own)
-      if (user) {
-        filter.requesterId = user.id;
-      }
+      const filter: any = {};
 
       // Apply optional filters from query parameters (for both public and authenticated)
       const { status, bloodGroup, district } = req.query;
@@ -203,12 +219,24 @@ router.get(
           .toArray(),
       ]);
 
-      const isAuthenticated = !!user;
+      // Map items so private request data is only returned to authorized viewers.
+      const responseItems = items.map((req) => {
+        const isRequester = !!user && req.requesterId === user.id;
+        const isDonorBooked = !!user && req.donorId === user.id;
+        const canViewFull =
+          !!user &&
+          (user.role === USER_ROLES.ADMIN ||
+            user.role === USER_ROLES.VOLUNTEER ||
+            isRequester ||
+            isDonorBooked);
 
-      // Map items based on authentication status - never expose private user data to public
-      const responseItems = items.map(req => {
-        if (isAuthenticated) {
-          // Authenticated users see full data
+        if (canViewFull) {
+          const canManage =
+            user.role === USER_ROLES.ADMIN ||
+            user.role === USER_ROLES.VOLUNTEER ||
+            isRequester ||
+            isDonorBooked;
+
           return {
             _id: req._id.toString(),
             requesterId: req.requesterId,
@@ -227,23 +255,27 @@ router.get(
             donorId: req.donorId,
             donorName: req.donorName,
             donorEmail: req.donorEmail,
+            donorPhone: canManage ? req.donorPhone : undefined,
+            contactNumber: req.contactNumber,
             createdAt: req.createdAt,
             updatedAt: req.updatedAt,
           };
-        } else {
-          // Public users: only safe, non-private fields
-          return {
-            _id: req._id.toString(),
-            recipientName: req.recipientName,
-            recipientDistrict: req.recipientDistrict,
-            bloodGroup: req.bloodGroup,
-            hospitalName: req.hospitalName,
-            donationDate: req.donationDate,
-            donationTime: req.donationTime,
-            requestMessage: req.requestMessage,
-            status: req.status,
-          };
         }
+
+        // Anonymous users and donors viewing another user's request:
+        // only public-safe fields (no requester/contact/donor data).
+        return {
+          _id: req._id.toString(),
+          recipientName: req.recipientName,
+          recipientDistrict: req.recipientDistrict,
+          recipientUpazila: req.recipientUpazila,
+          hospitalName: req.hospitalName,
+          bloodGroup: req.bloodGroup,
+          donationDate: req.donationDate,
+          donationTime: req.donationTime,
+          requestMessage: req.requestMessage,
+          status: req.status,
+        };
       });
 
       res.json({
@@ -266,18 +298,20 @@ router.get(
 /**
  * GET /api/requests/:id
  * Get a single donation request by ID.
- * Public users can view request details (public-safe data only).
- * Authenticated donors see their own requests (full data).
- * Authenticated volunteers/admins see all requests (full data).
+ * Public/anonymous users and donors viewing another user's request receive
+ * public-safe data only. The requester, booked donor, volunteers and admins
+ * receive full data (donorPhone is only exposed to those with management
+ * access to the request).
  */
 router.get(
   '/:id',
+  optionalAuthMiddleware,
   async (req: Request, res: Response): Promise<void> => {
     try {
       const user = (req as any).user;
       const requestId = req.params.id;
 
-      if (!requestId) {
+      if (typeof requestId !== 'string' || !requestId) {
         res.status(400).json({
           success: false,
           message: 'Request ID is required',
@@ -285,12 +319,7 @@ router.get(
         return;
       }
 
-      const requestsCollection = db.collection('donation_requests');
-
-      let objectId: any;
-      try {
-        objectId = new (require('mongoose').Types).ObjectId(requestId);
-      } catch {
+      if (!mongoose.Types.ObjectId.isValid(requestId)) {
         res.status(400).json({
           success: false,
           message: 'Invalid request ID format',
@@ -298,6 +327,8 @@ router.get(
         return;
       }
 
+      const requestsCollection = db.collection('donation_requests');
+      const objectId = new mongoose.Types.ObjectId(requestId);
       const request = await requestsCollection.findOne({ _id: objectId });
 
       if (!request) {
@@ -308,25 +339,23 @@ router.get(
         return;
       }
 
-      const isAuthenticated = !!user;
+      const isRequester = !!user && request.requesterId === user.id;
+      const isDonorBooked = !!user && request.donorId === user.id;
+      const canViewFull =
+        !!user &&
+        (user.role === USER_ROLES.ADMIN ||
+          user.role === USER_ROLES.VOLUNTEER ||
+          isRequester ||
+          isDonorBooked);
 
-      // Check authorization for authenticated users
-      if (isAuthenticated) {
-        // Donors can only see their own requests
-        if (user.role === USER_ROLES.DONOR && request.requesterId !== user.id) {
-          res.status(403).json({
-            success: false,
-            message: 'Insufficient permissions: you can only view your own requests',
-          });
-          return;
-        }
-        // Volunteers/admins can see any request
-      }
-
-      // Map request data based on authentication status
       let responseData: any;
-      if (isAuthenticated) {
-        // Authenticated users see full data
+      if (canViewFull) {
+        const canManage =
+          user.role === USER_ROLES.ADMIN ||
+          user.role === USER_ROLES.VOLUNTEER ||
+          isRequester ||
+          isDonorBooked;
+
         responseData = {
           _id: request._id.toString(),
           requesterId: request.requesterId,
@@ -345,17 +374,20 @@ router.get(
           donorId: request.donorId,
           donorName: request.donorName,
           donorEmail: request.donorEmail,
+          donorPhone: canManage ? request.donorPhone : undefined,
+          contactNumber: request.contactNumber,
           createdAt: request.createdAt,
           updatedAt: request.updatedAt,
         };
       } else {
-        // Public users: only safe, non-private fields
+        // Public users / donors viewing another user's request: only safe fields
         responseData = {
           _id: request._id.toString(),
           recipientName: request.recipientName,
           recipientDistrict: request.recipientDistrict,
-          bloodGroup: request.bloodGroup,
+          recipientUpazila: request.recipientUpazila,
           hospitalName: request.hospitalName,
+          bloodGroup: request.bloodGroup,
           donationDate: request.donationDate,
           donationTime: request.donationTime,
           requestMessage: request.requestMessage,
@@ -377,111 +409,16 @@ router.get(
   },
 );
 
-/**
- * GET /api/requests/:id
- * Get a single donation request by ID.
- * Authorized based on role: donors see their own, volunteers/admins see all.
- */
-router.get(
-  '/:id',
-  authMiddleware,
-  async (req: Request, res: Response): Promise<void> => {
-    try {
-      const user = (req as any).user;
-      const requestId = req.params.id;
 
-      if (!requestId) {
-        res.status(400).json({
-          success: false,
-          message: 'Request ID is required',
-        });
-        return;
-      }
-
-      const requestsCollection = db.collection('donation_requests');
-
-      // Use mongoose to create ObjectId for MongoDB query
-      let objectId: any;
-      try {
-        objectId = new (require('mongoose').Types).ObjectId(requestId);
-      } catch {
-        res.status(400).json({
-          success: false,
-          message: 'Invalid request ID format',
-        });
-        return;
-      }
-
-      const request = await requestsCollection.findOne({ _id: objectId });
-
-      if (!request) {
-        res.status(404).json({
-          success: false,
-          message: 'Request not found',
-        });
-        return;
-      }
-
-      // Check authorization: donors can only see their own requests
-      if (user.role === USER_ROLES.DONOR && request.requesterId !== user.id) {
-        res.status(403).json({
-          success: false,
-          message: 'Insufficient permissions: you can only view your own requests',
-        });
-        return;
-      }
-
-      res.json({
-        success: true,
-        data: {
-          _id: request._id.toString(),
-          requesterId: request.requesterId,
-          requesterName: request.requesterName,
-          requesterEmail: request.requesterEmail,
-          recipientName: request.recipientName,
-          recipientDistrict: request.recipientDistrict,
-          recipientUpazila: request.recipientUpazila,
-          hospitalName: request.hospitalName,
-          fullAddress: request.fullAddress,
-          bloodGroup: request.bloodGroup,
-          donationDate: request.donationDate,
-          donationTime: request.donationTime,
-          requestMessage: request.requestMessage,
-          status: request.status,
-          donorId: request.donorId,
-          donorName: request.donorName,
-          donorEmail: request.donorEmail,
-          createdAt: request.createdAt,
-          updatedAt: request.updatedAt,
-        },
-      });
-    } catch (error) {
-      console.error('[Requests] Error fetching request:', error);
-      res.status(500).json({
-        success: false,
-        message: 'Failed to fetch donation request',
-      });
-    }
-  },
-);
-
-/**
- * PATCH /api/requests/:id/book
- * Book/confirm a pending donation request.
- * Another donor can book a pending request (not the request creator).
- * Atomic MongoDB update prevents multiple donors booking the same request.
- * On successful booking, status changes to 'inprogress'.
- * Saves booking donor's user ID, name, and email.
- */
 router.patch(
   '/:id/book',
-  authMiddleware,
+  ...requireBlockedAuth,
   async (req: Request, res: Response): Promise<void> => {
     try {
       const user = (req as any).user;
       const requestId = req.params.id;
 
-      if (!requestId) {
+      if (typeof requestId !== 'string' || !requestId) {
         res.status(400).json({
           success: false,
           message: 'Request ID is required',
@@ -489,19 +426,49 @@ router.patch(
         return;
       }
 
-      // Verify request exists and user is authorized
-      let objectId: any;
-      try {
-        objectId = new (require('mongoose').Types).ObjectId(requestId);
-      } catch {
+      if (!mongoose.Types.ObjectId.isValid(requestId)) {
         res.status(400).json({
           success: false,
           message: 'Invalid request ID format',
         });
         return;
       }
+      const objectId = new mongoose.Types.ObjectId(requestId);
 
       const requestsCollection = db.collection('donation_requests');
+      const phone = (req.body as { phone?: string }).phone || '';
+
+      // Validate phone number with regex: /^(?:\+?88)?01[3-9]\d{8}$/
+      const phoneRegex = /^(?:\+?88)?01[3-9]\d{8}$/;
+      if (phone && !phoneRegex.test(phone)) {
+        res.status(400).json({
+          success: false,
+          message: 'Invalid phone number format. Expected format: 01XXXXXXXXX',
+        });
+        return;
+      }
+
+      // Reject if the caller is the request creator
+      const existingRequest = await requestsCollection.findOne({ _id: objectId });
+      if (existingRequest && existingRequest.requesterId === user.id) {
+        res.status(403).json({
+          success: false,
+          message: 'You cannot book your own donation request',
+        });
+        return;
+      }
+
+      // Reject if the caller is not a donor
+      if (user.role !== USER_ROLES.DONOR) {
+        res.status(403).json({
+          success: false,
+          message: 'Only donors can book requests',
+        });
+        return;
+      }
+
+      // Normalize phone to 01XXXXXXXXX format (strip +88, leading zeros preserved)
+      const normalizedPhone = phone.replace(/^\+?88/, '');
 
       // Atomic update: only book if status is 'pending' and
       // the request has not been booked yet (donorId is null/unset)
@@ -514,8 +481,6 @@ router.patch(
             // Request has no donor booked yet
             { donorId: { $exists: false } },
             { donorId: null },
-            // Or donorId matches someone other than the requester
-            // We'll check requesterId separately
           ],
         },
         {
@@ -523,48 +488,17 @@ router.patch(
             donorId: user.id,
             donorName: user.name || '',
             donorEmail: user.email || '',
+            donorPhone: normalizedPhone,
             status: 'inprogress',
           },
           $currentDate: { updatedAt: true },
         }
       );
 
-      // Check if the atomic update actually modified a document
-      // This means the request was in 'pending' state and got booked
       if (result.modifiedCount === 0) {
-        // Request might already be booked, or user is the creator, or status is not pending
-        const existingRequest = await requestsCollection.findOne({ _id: objectId });
-
-        if (!existingRequest) {
-          res.status(404).json({
-            success: false,
-            message: 'Request not found',
-          });
-          return;
-        }
-
-        // Check if already booked
-        if (existingRequest.status !== 'pending') {
-          res.status(400).json({
-            success: false,
-            message:
-              'This request has already been booked or is in a different state',
-          });
-          return;
-        }
-
-        // Check if user is the request creator
-        if (existingRequest.requesterId === user.id) {
-          res.status(403).json({
-            success: false,
-            message: 'You cannot book your own donation request',
-          });
-          return;
-        }
-
-        res.status(400).json({
+        res.status(409).json({
           success: false,
-          message: 'This request has already been booked by another donor',
+          message: 'Request is no longer available',
         });
         return;
       }
@@ -598,6 +532,7 @@ router.patch(
           donorId: updatedRequest.donorId,
           donorName: updatedRequest.donorName,
           donorEmail: updatedRequest.donorEmail,
+          donorPhone: updatedRequest.donorPhone,
           createdAt: updatedRequest.createdAt,
           updatedAt: updatedRequest.updatedAt,
         },
@@ -613,23 +548,24 @@ router.patch(
   },
 );
 
+
 /**
- * PATCH /api/requests/:id
- * Update a donation request.
- * Allow donors to update their own eligible requests.
- * Validate permitted fields only.
- * Prevent unauthorized status, ownership and payment modifications.
- * Preserve existing request lifecycle rules.
+ * PATCH /api/donation-requests/:id/confirm
+ * Confirm a donation request - changes status from pending to inprogress.
+ * Requires login. Takes donor's name and email from session, not request body.
+ * Atomic update: only changes status if currently pending.
+ * Returns 401 if signed out, 409 if no longer pending.
+ * Blocks users from confirming their own request.
  */
 router.patch(
-  '/:id',
-  authMiddleware,
+  '/:id/confirm',
+  ...requireBlockedAuth,
   async (req: Request, res: Response): Promise<void> => {
     try {
       const user = (req as any).user;
       const requestId = req.params.id;
 
-      if (!requestId) {
+      if (typeof requestId !== 'string' || !requestId) {
         res.status(400).json({
           success: false,
           message: 'Request ID is required',
@@ -637,17 +573,157 @@ router.patch(
         return;
       }
 
-      // Verify request exists and user is authorized
-      let objectId: any;
-      try {
-        objectId = new (require('mongoose').Types).ObjectId(requestId);
-      } catch {
+      // Verify user is signed in
+      if (!user) {
+        res.status(401).json({
+          success: false,
+          message: 'Authentication required',
+        });
+        return;
+      }
+
+      // Check authorization: donors can only confirm their own requests
+      // but we block them from confirming their own
+      // Volunteers/admins can confirm any pending request
+
+      const requestsCollection = db.collection('donation_requests');
+
+      if (!mongoose.Types.ObjectId.isValid(requestId)) {
         res.status(400).json({
           success: false,
           message: 'Invalid request ID format',
         });
         return;
       }
+      const objectId = new mongoose.Types.ObjectId(requestId);
+
+      // Fetch the request first to check ownership and status
+      const existingRequest = await requestsCollection.findOne({ _id: objectId });
+
+      if (!existingRequest) {
+        res.status(404).json({
+          success: false,
+          message: 'Request not found',
+        });
+        return;
+      }
+
+      // Block the request creator from confirming their own request
+      if (existingRequest.requesterId === user.id) {
+        res.status(403).json({
+          success: false,
+          message: 'You cannot confirm your own donation request',
+        });
+        return;
+      }
+
+      // Check if the request is still pending
+      if (existingRequest.status !== 'pending') {
+        res.status(409).json({
+          success: false,
+          message: 'Request is no longer pending',
+        });
+        return;
+      }
+
+      // Atomic update: change status from pending to inprogress
+      // Use donor's name and email from session, not from request body.
+      // $currentDate updates updatedAt exactly once; removed redundant $set updatedAt.
+      const result = await requestsCollection.updateOne(
+        {
+          _id: objectId,
+          status: 'pending',
+        },
+        {
+          $set: {
+            status: 'inprogress',
+            donorId: user.id,
+            donorName: user.name || '',
+            donorEmail: user.email || '',
+          },
+          $currentDate: { updatedAt: true },
+        }
+      );
+
+      if (result.modifiedCount === 0) {
+        res.status(409).json({
+          success: false,
+          message: 'Request is no longer pending or already confirmed',
+        });
+        return;
+      }
+
+      const updatedRequest = await requestsCollection.findOne({ _id: objectId });
+
+      if (!updatedRequest) {
+        res.status(500).json({
+          success: false,
+          message: 'Request not found after confirmation',
+        });
+        return;
+      }
+
+      res.json({
+        success: true,
+        data: {
+          _id: updatedRequest._id.toString(),
+          requesterId: updatedRequest.requesterId,
+          requesterName: updatedRequest.requesterName,
+          requesterEmail: updatedRequest.requesterEmail,
+          recipientName: updatedRequest.recipientName,
+          recipientDistrict: updatedRequest.recipientDistrict,
+          recipientUpazila: updatedRequest.recipientUpazila,
+          hospitalName: updatedRequest.hospitalName,
+          bloodGroup: updatedRequest.bloodGroup,
+          donationDate: updatedRequest.donationDate,
+          donationTime: updatedRequest.donationTime,
+          requestMessage: updatedRequest.requestMessage,
+          status: updatedRequest.status,
+          donorId: updatedRequest.donorId,
+          donorName: updatedRequest.donorName,
+          donorEmail: updatedRequest.donorEmail,
+          donorPhone: updatedRequest.donorPhone,
+          contactNumber: updatedRequest.contactNumber,
+          createdAt: updatedRequest.createdAt,
+          updatedAt: updatedRequest.updatedAt,
+        },
+        message: 'Request confirmed successfully. Status changed to inprogress.',
+      });
+    } catch (error) {
+      console.error('[Requests] Error confirming request:', error);
+      res.status(500).json({
+        success: false,
+        message: 'Failed to confirm donation request',
+      });
+    }
+  },
+);
+
+
+router.patch(
+  '/:id',
+  ...requireBlockedAuth,
+  async (req: Request, res: Response): Promise<void> => {
+    try {
+      const user = (req as any).user;
+      const requestId = req.params.id;
+
+      if (typeof requestId !== 'string' || !requestId) {
+        res.status(400).json({
+          success: false,
+          message: 'Request ID is required',
+        });
+        return;
+      }
+
+      if (!mongoose.Types.ObjectId.isValid(requestId)) {
+        res.status(400).json({
+          success: false,
+          message: 'Invalid request ID format',
+        });
+        return;
+      }
+      const objectId = new mongoose.Types.ObjectId(requestId);
 
       const requestsCollection = db.collection('donation_requests');
       const existingRequest = await requestsCollection.findOne({ _id: objectId });
@@ -672,6 +748,49 @@ router.patch(
       // Volunteers and admins can update status, but with restrictions
       const { status, ...updateData } = req.body;
 
+      // Validate status value when supplied
+      if (
+        status !== undefined &&
+        (typeof status !== 'string' || !VALID_REQUEST_STATUSES.includes(status))
+      ) {
+        res.status(400).json({
+          success: false,
+          message: `Invalid status. Allowed values: ${VALID_REQUEST_STATUSES.join(', ')}`,
+        });
+        return;
+      }
+
+      // Validate blood group when supplied
+      if (
+        updateData.bloodGroup !== undefined &&
+        !VALID_BLOOD_GROUPS.includes(updateData.bloodGroup)
+      ) {
+        res.status(400).json({
+          success: false,
+          message: 'Invalid blood group',
+        });
+        return;
+      }
+
+      // Validate contact number format if provided
+      const contactNumberRegex = /^(?:\+88)?01[3-9][0-9]{8}$/;
+      if (req.body.contactNumber && !contactNumberRegex.test(req.body.contactNumber)) {
+        res.status(400).json({
+          success: false,
+          message: 'Invalid contact number format. Expected format: 01XXXXXXXXX or +8801XXXXXXXXX',
+        });
+        return;
+      }
+
+      // Validate contact number is not empty if provided
+      if (req.body.contactNumber && !req.body.contactNumber.trim()) {
+        res.status(400).json({
+          success: false,
+          message: 'Contact number cannot be empty',
+        });
+        return;
+      }
+
       // Validate permitted fields for update
       // Only certain fields can be updated by donors
       const permittedUpdateFields = [
@@ -684,50 +803,60 @@ router.patch(
         'donationTime',
         'requestMessage',
         'fullAddress',
+        'contactNumber',
       ];
 
       const filteredUpdateData: any = {};
-      for (const key of permittedUpdateFields) {
-        if (updateData[key] !== undefined) {
-          filteredUpdateData[key] = updateData[key];
-        }
-      }
+      const isCreator =
+        user.role === USER_ROLES.DONOR && existingRequest.requesterId === user.id;
 
-      // Handle status update - volunteers/admins can update, 
-      // request creator can also mark inprogress as done/canceled
-      let statusChanged = false;
-      let newStatus: RequestStatus | undefined;
-
-      const isCreator = user.role === USER_ROLES.DONOR && existingRequest.requesterId === user.id;
-
-      if (user.role !== USER_ROLES.DONOR) {
-        // Non-donors (volunteers/admins) can update status
-        if (status) {
-          const validStatuses = ['pending', 'inprogress', 'done', 'canceled'];
-          if (validStatuses.includes(status as string)) {
-            newStatus = status as RequestStatus;
-            filteredUpdateData.status = newStatus;
-            statusChanged = true;
+      if (isCreator) {
+        // Donors editing their own request may modify allowed request fields.
+        for (const key of permittedUpdateFields) {
+          if (updateData[key] !== undefined) {
+            filteredUpdateData[key] = updateData[key];
           }
         }
-      } else if (isCreator && status) {
-        // Request creator (donor) can mark inprogress as done or canceled
-        const validFinalStatuses = ['done', 'canceled'];
-        if (validFinalStatuses.includes(status as string)) {
-          // Only allow transition from inprogress to done/canceled
-          if (existingRequest.status === 'inprogress') {
-            newStatus = status as RequestStatus;
-            filteredUpdateData.status = newStatus;
-            statusChanged = true;
+
+        // Donors may only mark an in-progress request as done or canceled.
+        if (status !== undefined) {
+          const validFinalStatuses = ['done', 'canceled'];
+          if (
+            !validFinalStatuses.includes(status) ||
+            existingRequest.status !== 'inprogress'
+          ) {
+            res.status(400).json({
+              success: false,
+              message: 'Donors can only mark in-progress requests as done or canceled',
+            });
+            return;
           }
+          filteredUpdateData.status = status as RequestStatus;
         }
-      } else {
-        // Donors who are not the creator cannot update status
+      } else if (user.role === USER_ROLES.DONOR) {
+        // Donors who are not the creator cannot update other users' requests.
         res.status(403).json({
           success: false,
-          message: 'Insufficient permissions: donors cannot update request status',
+          message: 'Insufficient permissions: donors cannot update other users\' requests',
         });
         return;
+      } else {
+        // Volunteers/admins on this route may only update status.
+        if (Object.keys(updateData).length > 0) {
+          res.status(403).json({
+            success: false,
+            message: 'Insufficient permissions: only donors can edit request details',
+          });
+          return;
+        }
+        if (status === undefined) {
+          res.status(400).json({
+            success: false,
+            message: 'Status is required',
+          });
+          return;
+        }
+        filteredUpdateData.status = status as RequestStatus;
       }
 
       // Set updatedAt timestamp
@@ -801,13 +930,13 @@ router.patch(
  */
 router.delete(
   '/:id',
-  authMiddleware,
+  ...requireBlockedAuth,
   async (req: Request, res: Response): Promise<void> => {
     try {
       const user = (req as any).user;
       const requestId = req.params.id;
 
-      if (!requestId) {
+      if (typeof requestId !== 'string' || !requestId) {
         res.status(400).json({
           success: false,
           message: 'Request ID is required',
@@ -815,17 +944,14 @@ router.delete(
         return;
       }
 
-      // Verify request exists and user is authorized
-      let objectId: any;
-      try {
-        objectId = new (require('mongoose').Types).ObjectId(requestId);
-      } catch {
+      if (!mongoose.Types.ObjectId.isValid(requestId)) {
         res.status(400).json({
           success: false,
           message: 'Invalid request ID format',
         });
         return;
       }
+      const objectId = new mongoose.Types.ObjectId(requestId);
 
       const requestsCollection = db.collection('donation_requests');
       const existingRequest = await requestsCollection.findOne({ _id: objectId });
@@ -838,11 +964,19 @@ router.delete(
         return;
       }
 
-      // Check authorization: donors can only cancel their own requests
+      // Check authorization: donors can only cancel their own requests.
+      // Volunteers cannot delete requests; admins use the dashboard endpoint.
       if (user.role === USER_ROLES.DONOR && existingRequest.requesterId !== user.id) {
         res.status(403).json({
           success: false,
           message: 'Insufficient permissions: you can only cancel your own requests',
+        });
+        return;
+      }
+      if (user.role === USER_ROLES.VOLUNTEER) {
+        res.status(403).json({
+          success: false,
+          message: 'Insufficient permissions: volunteers cannot delete requests',
         });
         return;
       }

@@ -44,11 +44,15 @@ export const createAuthInstance = () => {
           type: 'string',
           required: false,
           defaultValue: 'donor',
+          // Never accept role values from public registration/update payloads.
+          input: false,
         },
         status: {
           type: 'string',
           required: false,
           defaultValue: 'active',
+          // Account status can only be changed through admin endpoints.
+          input: false,
         },
       },
     },

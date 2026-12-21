@@ -116,3 +116,59 @@ export const authMiddleware = async (
     );
   }
 };
+
+/**
+ * Optional JWT authentication for endpoints that also serve anonymous users
+ * (for example public donation-request browsing).
+ *
+ * If a valid Bearer token is present and belongs to an existing, non-blocked
+ * user, req.user is populated with the authoritative role/status loaded from
+ * MongoDB. Missing, invalid, expired, or blocked-user tokens are treated as
+ * anonymous so the endpoint can still return a public-safe response.
+ */
+export const optionalAuthMiddleware = async (
+  req: AuthenticatedRequest,
+  _res: Response,
+  next: NextFunction,
+): Promise<void> => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return next();
+  }
+
+  const token = authHeader.slice(7).trim();
+  if (!token) {
+    return next();
+  }
+
+  try {
+    const verified = await verifyBearerToken(token);
+    if (!verified) {
+      return next();
+    }
+
+    const db = mongoose.connection.db;
+    if (!db) {
+      return next();
+    }
+
+    const user = await db
+      .collection('user')
+      .findOne({ _id: new mongoose.Types.ObjectId(verified.payload.sub) });
+
+    if (!user || user.status === 'blocked') {
+      return next();
+    }
+
+    req.user = {
+      id: (user.id as string) || user._id.toString(),
+      email: user.email as string,
+      role: (user.role as string) || 'donor',
+      status: (user.status as string) || 'active',
+    };
+  } catch {
+    // Fall through as anonymous for malformed/expired tokens or missing user.
+  }
+
+  next();
+};

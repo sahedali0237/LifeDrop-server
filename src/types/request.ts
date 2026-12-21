@@ -23,6 +23,8 @@ export interface DonationRequest {
   donorId?: string | null;
   donorName?: string;
   donorEmail?: string;
+  donorPhone?: string;
+  contactNumber?: string;
   createdAt?: Date;
   updatedAt?: Date;
 }

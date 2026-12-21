@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import * as mongoose from 'mongoose';
 import { USER_ROLES, HTTP } from '../utils/constants';
 import { authMiddleware } from '../middleware/auth';
+import { blockedCheck } from '../middleware/blocked';
 import { AuthenticatedRequest } from '../middleware/auth';
 
 const db = mongoose.connection;
@@ -11,7 +12,7 @@ const router = Router();
  * GET /api/users/profile
  * Returns the authenticated user's profile (public-safe version)
  */
-router.get('/profile', authMiddleware, async (req: Request, res: Response) => {
+router.get('/profile', authMiddleware, blockedCheck, async (req: Request, res: Response) => {
   try {
     const userId = (req as any).user.id;
     const usersCollection = db.collection('user');
@@ -58,7 +59,7 @@ router.get('/profile', authMiddleware, async (req: Request, res: Response) => {
  * Protects protected fields: role, authId, createdAt, updatedAt.
  * Only name, bloodGroup, district, upazila can be modified.
  */
-router.put('/profile', authMiddleware, async (req: Request, res: Response) => {
+router.put('/profile', authMiddleware, blockedCheck, async (req: Request, res: Response) => {
   try {
     const userId = (req as any).user.id;
     const { name, bloodGroup, district, upazila, role } = req.body;
@@ -132,7 +133,7 @@ router.put('/profile', authMiddleware, async (req: Request, res: Response) => {
  * GET /api/users/profile/completion
  * Returns profile completeness status
  */
-router.get('/profile/completion', async (req: Request, res: Response) => {
+router.get('/profile/completion', authMiddleware, blockedCheck, async (req: Request, res: Response) => {
   try {
     const userId = (req as any).user.id;
     const usersCollection = db.collection('user');
@@ -178,7 +179,7 @@ router.get('/profile/completion', async (req: Request, res: Response) => {
  * Protected: only admin users can access.
  * Prevents promoting if it would leave the system without an administrator.
  */
-router.post('/promote', authMiddleware, async (req: Request & { user?: any }, res: Response) => {
+router.post('/promote', authMiddleware, blockedCheck, async (req: Request & { user?: any }, res: Response) => {
   try {
     const user = (req as any).user;
 

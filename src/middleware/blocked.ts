@@ -8,6 +8,7 @@
  * protected action.
  */
 
+import type { NextFunction, Response } from 'express';
 import { AuthenticatedRequest, authMiddleware } from './auth';
 import { AppError } from '../utils/app-error';
 import { HTTP } from '../utils/constants';
@@ -19,7 +20,7 @@ import { HTTP } from '../utils/constants';
 export const blockedCheck = (
   req: AuthenticatedRequest,
   _res: Response,
-  next: Function,
+  next: NextFunction,
 ): void => {
   const user = req.user;
   if (!user) {

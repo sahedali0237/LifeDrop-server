@@ -1,16 +1,27 @@
 import { Router, Request, Response } from 'express';
 import { db } from '../config/db';
+import { authMiddleware } from '../middleware/auth';
+import { blockedCheck } from '../middleware/blocked';
 
 const router = Router();
 
 /**
  * GET /api/funding/stats
  * Returns funding statistics for the dashboard
+ * Requires JWT authentication. Non-admins see only their own funding.
  */
-router.get('/stats', async (req: Request, res: Response) => {
+router.get('/stats', authMiddleware, blockedCheck, async (req: Request, res: Response) => {
   try {
-    const userId = (req as any).user.id;
-    const role = (req as any).user.role;
+    const user = (req as any).user;
+    if (!user) {
+      res.status(401).json({
+        success: false,
+        message: 'Authentication required',
+      });
+      return;
+    }
+    const userId = user.id;
+    const role = user.role;
     const fundingCollection = db.collection('funding');
 
     let filter: any = {};
@@ -48,10 +59,18 @@ router.get('/stats', async (req: Request, res: Response) => {
  * GET /api/funding/transactions
  * Returns all funding transactions (for admin) or user's transactions
  */
-router.get('/transactions', async (req: Request, res: Response) => {
+router.get('/transactions', authMiddleware, blockedCheck, async (req: Request, res: Response) => {
   try {
-    const userId = (req as any).user.id;
-    const role = (req as any).user.role;
+    const user = (req as any).user;
+    if (!user) {
+      res.status(401).json({
+        success: false,
+        message: 'Authentication required',
+      });
+      return;
+    }
+    const userId = user.id;
+    const role = user.role;
     const fundingCollection = db.collection('funding');
 
     let filter: any = {};

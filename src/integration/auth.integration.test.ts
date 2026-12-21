@@ -210,9 +210,15 @@ function resolveValidatedTestDatabaseUri(): string {
   return testUri;
 }
 
-// The server binds to 127.0.0.1 — use that to avoid hostname-resolution issues.
-const PORT = Number(process.env.PORT) || 5000;
+// Use a dedicated ephemeral port so the child test server can never bind to
+// (or accidentally talk to) an already-running development server on port 5000.
+const PORT =
+  Number(process.env.INTEGRATION_TEST_PORT) ||
+  Math.floor(20000 + Math.random() * 20000);
 const BASE = `http://127.0.0.1:${PORT}`;
+// Development CORS allows localhost origins; Better Auth also expects the
+// Origin header to match this child's BETTER_AUTH_URL.
+const ORIGIN = `http://localhost:${PORT}`;
 
 interface TestServer {
   child: ChildProcess;
@@ -229,6 +235,9 @@ function startTestServer(testUri: string): TestServer {
   const childEnv = { ...process.env };
   childEnv.MONGODB_URI = testUri;
   delete childEnv.MONGODB_TEST_URI;
+  // Isolate the child's port and auth base URL from any running dev server.
+  childEnv.PORT = String(PORT);
+  childEnv.BETTER_AUTH_URL = ORIGIN;
   // Run the child test server in development mode so the CORS middleware
   // permits localhost origins (the test client hits http://127.0.0.1:PORT).
   // NODE_ENV is not a secret and is safe to set explicitly.
@@ -339,10 +348,6 @@ function testPending(name: string) {
   console.log(`  PENDING: ${name}`);
 }
 
-// Better Auth rejects requests without an Origin header (security check),
-// and the Origin must match BETTER_AUTH_URL for the handler to accept it.
-const ORIGIN = process.env.BETTER_AUTH_URL ?? 'http://localhost:5000';
-
 async function request(
   method: string,
   path: string,
@@ -391,6 +396,9 @@ async function cleanupTestData(testUri: string): Promise<void> {
     await mongoose.connect(testUri);
     connected = true;
     const db = mongoose.connection.db;
+    if (!db) {
+      throw new Error('MongoDB connection is not ready during cleanup');
+    }
     if (db.databaseName !== EXPECTED_TEST_DB_NAME) {
       throw new Error(
         `Refusing cleanup: connected to "${db.databaseName}", expected "${EXPECTED_TEST_DB_NAME}"`,

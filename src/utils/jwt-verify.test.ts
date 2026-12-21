@@ -50,7 +50,16 @@ function deriveTestDatabaseUri(uri: string): string {
   const queryIdx = uri.indexOf('?');
   const base = queryIdx === -1 ? uri : uri.slice(0, queryIdx);
   const query = queryIdx === -1 ? '' : uri.slice(queryIdx);
-  return base.replace(/\/?$/, '') + `/${testDbName}` + query;
+  const schemeIdx = base.indexOf('://');
+  if (schemeIdx === -1) {
+    throw new Error('Refusing to derive test URI: invalid MongoDB URI.');
+  }
+  const authorityStart = schemeIdx + 3;
+  const pathIdx = base.indexOf('/', authorityStart);
+  // Drop any existing database path (e.g. /LifeDrop-database) before
+  // appending the dedicated test database name.
+  const hostPart = pathIdx === -1 ? base : base.slice(0, pathIdx);
+  return `${hostPart}/${testDbName}${query}`;
 }
 
 /**
