@@ -5,6 +5,7 @@
 
 import mongoose from 'mongoose';
 import { getEnv } from './env';
+import Donation from '../models/Donation';
 
 let isConnected = false;
 
@@ -42,6 +43,31 @@ const ensureFundingIndex = async (): Promise<void> => {
   }
 };
 
+/**
+ * Ensure the donation.stripeSessionId unique index exists.
+ * Prevents duplicate Donation records when Stripe webhooks are retried.
+ */
+const ensureDonationIndex = async (): Promise<void> => {
+  try {
+    const donationCollection = mongoose.connection.collection('donations');
+    await donationCollection.createIndex(
+      { stripeSessionId: 1 },
+      { name: 'donation_stripeSessionId_unique', unique: true },
+    );
+    console.log('[DB] donation.stripeSessionId unique index ensured');
+  } catch (error: any) {
+    if (error?.code === 11000) {
+      console.warn(
+        '[DB] Could not create unique index on donation.stripeSessionId: duplicate stripeSessionId values exist in existing records. Resolve duplicates manually, then restart.',
+      );
+    } else if (error?.code === 'IndexAlreadyExists' || String(error?.message ?? '').includes('IndexAlreadyExists')) {
+      // Index already exists from a previous run
+    } else {
+      console.log('[DB] donation.stripeSessionId index check:', error?.message ?? error);
+    }
+  }
+};
+
 export const connectDB = async (): Promise<void> => {
   if (isConnected) {
     return;
@@ -59,6 +85,7 @@ export const connectDB = async (): Promise<void> => {
   }
 
   await ensureFundingIndex();
+  await ensureDonationIndex();
 };
 
 export const db = mongoose.connection;

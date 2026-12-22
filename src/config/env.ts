@@ -12,13 +12,10 @@ const requiredEnv = [
   'BETTER_AUTH_SECRET',
   'BETTER_AUTH_URL',
   'CORS_ORIGIN',
+  'STRIPE_SECRET_KEY',
+  'STRIPE_WEBHOOK_SECRET',
+  'NEXT_PUBLIC_APP_URL',
 ];
-
-// Phase 1: the above are required to start the backend.
-// The following are optional for Phase 1 and only required for later integrations:
-// - STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET  (Phase 5: payments)
-// - OPENAI_API_KEY                             (Phase 5: AI chatbot)
-// - IMAGEBB_API_KEY                            (Phase 2: avatar upload)
 
 export const validateEnv = (): void => {
   const missing: string[] = [];

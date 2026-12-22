@@ -15,6 +15,7 @@ import { dashboardRoutes } from './routes/dashboardRoutes';
 import { userRoutes } from './routes/userRoutes';
 import { fundingRoutes } from './routes/fundingRoutes';
 import { requestRoutes } from './routes/requestRoutes';
+import { stripeRoutes } from './routes/stripeRoutes';
 import { corsMiddleware } from './middleware/cors';
 import { errorHandler } from './middleware/error';
 
@@ -26,7 +27,18 @@ const app = express();
 
 app.use(helmet());
 app.use(corsMiddleware);
-app.use(express.json());
+/**
+ * Parse JSON while capturing the raw body.
+ * Stripe webhook signature verification requires the raw request body; it is
+ * exposed on req.rawBody and used by POST /api/stripe/webhook.
+ */
+app.use(
+  express.json({
+    verify: (_req: any, _res: Response, buf: Buffer) => {
+      _req.rawBody = buf;
+    },
+  }),
+);
 app.use(express.urlencoded({ extended: true }));
 
 // --- Better Auth routes ---
@@ -123,6 +135,7 @@ app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/funding', fundingRoutes);
 app.use('/api/requests', requestRoutes);
+app.use('/api/stripe', stripeRoutes);
 
 // --- Health check ---
 app.get('/health', (_req: Request, res: Response) => {
