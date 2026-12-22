@@ -1,6 +1,6 @@
 import mongoose, { Schema, type Document, type Model } from 'mongoose';
 
-export type DonationStatus = 'pending' | 'paid' | 'failed' | 'refunded';
+export type DonationStatus = 'paid' | 'canceled' | 'failed' | 'refunded' | 'expired';
 
 export interface Donation extends Document {
   /** Authenticated donor who made the donation; null for guest donations. */
@@ -17,6 +17,12 @@ export interface Donation extends Document {
   stripePaymentIntentId?: string;
   paidAt?: Date;
   createdAt: Date;
+  /** When true, donor name is shown as "Anonymous" everywhere except success page. */
+  isAnonymous: boolean;
+  /** Optional message attached to the donation (max 200 chars). */
+  message: string;
+  /** Stripe Customer id (set when a logged-in user's customer is created/reused). */
+  stripeCustomerId?: string;
 }
 
 const DonationSchema = new Schema(
@@ -34,8 +40,8 @@ const DonationSchema = new Schema(
     status: {
       type: String,
       required: true,
-      default: 'pending',
-      enum: ['pending', 'paid', 'failed', 'refunded'],
+      default: 'canceled',
+      enum: ['paid', 'canceled', 'failed', 'refunded', 'expired'],
       index: true,
     },
     stripeSessionId: {
@@ -46,6 +52,8 @@ const DonationSchema = new Schema(
     },
     stripePaymentIntentId: { type: String, index: true },
     paidAt: { type: Date },
+    isAnonymous: { type: Boolean, default: false },
+    message: { type: String, default: '', maxlength: 200 },
   },
   { timestamps: { createdAt: 'createdAt', updatedAt: false } },
 );

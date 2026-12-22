@@ -1,10 +1,12 @@
 import { Router, Request, Response } from 'express';
 import { db, mongoose } from '../config/db';
+import Donation from '../models/Donation';
 import { USER_ROLES, USER_STATUS, REQUEST_STATUS, canTransitionRequestStatus } from '../utils/constants';
 import { authMiddleware } from '../middleware/auth';
 import { authorize } from '../middleware/rbac';
 import { blockedCheck } from '../middleware/blocked';
 import { HTTP } from '../utils/constants';
+import { getExchangeRateBdtUsd } from '../config/stripe';
 
 const router = Router();
 
@@ -123,46 +125,72 @@ const buildRequestFilter = (query: Request['query']): Record<string, any> => {
  * GET /api/dashboard/stats
  * Shared dashboard home statistics for admin and volunteer roles.
  * RBAC: admin, volunteer
+ * Aggregates from the Donation model (status: "paid") so that totals
+ * are consistent with the Stripe payment flow and include BDT/USD conversion.
  */
 router.get(
   '/stats',
   ...authorize(['admin', 'volunteer']),
   async (_req: Request, res: Response) => {
     try {
-      const usersCollection = db.collection('user');
       const fundingCollection = db.collection('funding');
       const requestsCollection = db.collection('donation_requests');
 
-      // Successful/paid funding: group by currency so BDT and USD stay separate.
-      const [totalDonors, totalRequests, funding] = await Promise.all([
-        usersCollection.countDocuments({ role: USER_ROLES.DONOR }),
-        requestsCollection.countDocuments({}),
-        fundingCollection
-          .aggregate([
-            { $match: { paymentStatus: { $in: ['successful', 'paid'] } } },
-            {
-              $group: {
-                _id: '$currency',
-                total: { $sum: { $ifNull: ['$amount', 0] } },
-              },
-            },
-          ])
-          .toArray(),
-      ]);
-
-      const fundingTotals: Record<string, number> = {};
-      for (const row of funding as Array<{ _id: string | null; total: number }>) {
-        if (row._id) fundingTotals[row._id] = toFiniteAmount(row.total);
+      // Paid donations from the Donation model, consistent with the Stripe
+      // payment flow. Admins see all; volunteers see only their own donations.
+      const filter: any = { status: 'paid' };
+      const user = (_req as any).user;
+      const reqUser = user as any;
+      if (reqUser && reqUser.role !== 'admin') {
+        filter.userId = new mongoose.Types.ObjectId(reqUser.id);
       }
-      const totalFundingBDT = fundingTotals['BDT'] ?? 0;
-      const totalFundingUSD = fundingTotals['USD'] ?? 0;
+
+      const donations = await Donation.find(filter)
+        .lean()
+        .select('amountMinor currency userId');
+
+      // Sum paid funding per currency so BDT and USD stay separate.
+      const toFiniteAmount = (value: unknown): number => {
+        const parsed = Number(value);
+        return Number.isFinite(parsed) ? parsed : 0;
+      };
+      const fundingTotals: Record<string, number> = {};
+      let bdtTotalMinor = 0;
+      let usdTotalMinor = 0;
+      const donorIds = new Set<string>();
+
+      for (const d of donations) {
+        const cur = d.currency || 'usd';
+        const amount = toFiniteAmount(d.amountMinor);
+        if (d.userId) donorIds.add(d.userId.toString());
+
+        if (cur === 'BDT' || cur === 'bdT' || cur === 'BDT') {
+          bdtTotalMinor += amount;
+          fundingTotals[cur] = (fundingTotals[cur] ?? 0) + amount;
+        } else {
+          // Default to USD-like currencies
+          usdTotalMinor += amount;
+          fundingTotals[cur] = (fundingTotals[cur] ?? 0) + amount;
+        }
+      }
+
+      const totalContributors = donorIds.size;
+      const exchangeRate = getExchangeRateBdtUsd(); // BDT per 1 USD
+
+      // Convert BDT total to USD: amountMinor (poisha) / (rate * 100)
+      const bdtTotalBDT = toFiniteAmount(bdtTotalMinor / 100);
+      const bdtTotalUsd = toFiniteAmount(bdtTotalMinor / (exchangeRate * 100));
+      const usdTotalUsd = toFiniteAmount(usdTotalMinor / 100);
+      const totalFundingUSD = bdtTotalUsd + usdTotalUsd;
+
+      const totalRequests = await requestsCollection.countDocuments({});
 
       res.json({
         success: true,
         data: {
-          totalDonors,
-          totalFundingBDT,
-          totalFundingUSD,
+          totalDonors: donorIds.size,
+          totalFundingBDT: bdtTotalBDT,
+          totalFundingUSD: totalFundingUSD,
           totalRequests,
         },
       });
@@ -803,24 +831,44 @@ router.get(
         weeklyCounts.push({ dayOfWeek: day, count, date });
       });
 
-      const successfulFunding = await fundingCollection
-        .find({ paymentStatus: { $in: ['successful', 'paid'] } })
-        .toArray();
+      const successfulDonations = await Donation.find({ status: 'paid' })
+        .lean()
+        .select('amountMinor currency userId');
 
       const fundingTotals: Record<string, number> = {};
-      for (const f of successfulFunding) {
-        const cur = f.currency || 'BDT';
-        fundingTotals[cur] = (fundingTotals[cur] ?? 0) + toFiniteAmount(f.amount);
+      let bdtTotalMinor = 0;
+      let usdTotalMinor = 0;
+      const donorIds = new Set<string>();
+
+      for (const d of successfulDonations) {
+        const cur = d.currency || 'usd';
+        const amount = toFiniteAmount(d.amountMinor);
+        if (d.userId) donorIds.add(d.userId.toString());
+
+        if (cur === 'BDT' || cur === 'bdT' || cur === 'BDT') {
+          bdtTotalMinor += amount;
+          fundingTotals[cur] = (fundingTotals[cur] ?? 0) + amount;
+        } else {
+          usdTotalMinor += amount;
+          fundingTotals[cur] = (fundingTotals[cur] ?? 0) + amount;
+        }
       }
-      const totalFundingBDT = fundingTotals['BDT'] ?? 0;
-      const totalFundingUSD = fundingTotals['USD'] ?? 0;
+
+      const totalContributors = donorIds.size;
+      const exchangeRate = getExchangeRateBdtUsd(); // BDT per 1 USD
+
+      // Convert BDT total to USD: amountMinor (poisha) / (rate * 100)
+      const bdtTotalBDT = toFiniteAmount(bdtTotalMinor / 100);
+      const bdtTotalUsd = toFiniteAmount(bdtTotalMinor / (exchangeRate * 100));
+      const usdTotalUsd = toFiniteAmount(usdTotalMinor / 100);
+      const totalFundingUSD = bdtTotalUsd + usdTotalUsd;
 
       res.json({
         success: true,
         data: {
           totals: { totalRequests: total, statusCounts: statusCountsMap },
           weeklyCounts,
-          totalFundingBDT,
+          totalFundingBDT: bdtTotalBDT,
           totalFundingUSD,
         },
       });

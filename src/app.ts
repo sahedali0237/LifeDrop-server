@@ -11,6 +11,9 @@ import helmet from 'helmet';
 import { validateEnv } from './config/env';
 import { connectDB } from './config/db';
 import { createAuthInstance, getAuthInstance } from './config/auth';
+
+dotenv.config();
+
 import { dashboardRoutes } from './routes/dashboardRoutes';
 import { userRoutes } from './routes/userRoutes';
 import { fundingRoutes } from './routes/fundingRoutes';
@@ -18,8 +21,6 @@ import { requestRoutes } from './routes/requestRoutes';
 import { stripeRoutes } from './routes/stripeRoutes';
 import { corsMiddleware } from './middleware/cors';
 import { errorHandler } from './middleware/error';
-
-dotenv.config();
 
 validateEnv();
 
