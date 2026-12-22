@@ -4,54 +4,137 @@ import { USER_ROLES, HTTP } from '../utils/constants';
 import { authMiddleware } from '../middleware/auth';
 import { blockedCheck } from '../middleware/blocked';
 import { AuthenticatedRequest } from '../middleware/auth';
+import { db } from '../config/db';
+import multer from 'multer';
+import fs from 'fs';
+import path from 'path';
+import http from 'http';
 
-const db = mongoose.connection;
 const router = Router();
 
+// Configure multer for avatar uploads (single file, limited size)
+const avatarStorage = multer.diskStorage({
+  destination: (_req, _file, cb) => {
+    cb(null, 'tmp/');
+  },
+  filename: (_req, file, cb) => {
+    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
+    cb(null, `${uniqueSuffix}-${file.originalname}`);
+  },
+});
+
+const avatarUpload = multer({
+  storage: avatarStorage,
+  limits: { fileSize: 2 * 1024 * 1024 }, // 2MB limit
+  fileFilter: (_req, file, cb) => {
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    if (allowedTypes.includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error('Invalid file type. Only JPEG, PNG, WebP are allowed.'));
+    }
+  },
+});
+
 /**
- * GET /api/users/profile
- * Returns the authenticated user's profile (public-safe version)
+ * POST /api/imagebb/upload
+ * Uploads an avatar image to ImageBB.
+ * Accepts multipart/form-data with a "file" field.
+ * Returns the ImageBB URL on success.
+ * RBAC: authenticated users only.
  */
-router.get('/profile', authMiddleware, blockedCheck, async (req: Request, res: Response) => {
-  try {
-    const userId = (req as any).user.id;
-    const usersCollection = db.collection('user');
+router.post(
+  '/imagebb/upload',
+  authMiddleware as any,
+  avatarUpload.single('file') as any,
+  async (req: Request & any, res: Response) => {
+    try {
+      const uploadedFile = (req as any).file;
+      if (!uploadedFile) {
+        return res.status(400).json({
+          success: false,
+          message: 'No file uploaded',
+        });
+      }
 
-    const user = await usersCollection.findOne({ _id: new (require('mongoose').Types).ObjectId(userId) });
+      const apiKey = process.env.IMAGEBB_API_KEY;
+      if (!apiKey) {
+        // Clean up the temp file
+        try { fs.unlinkSync(uploadedFile.path); } catch (_) {}
+        return res.status(500).json({
+          success: false,
+          message: 'ImageBB API key not configured',
+        });
+      }
 
-    if (!user) {
-      return res.status(404).json({
+      // Upload to ImageBB API using http module
+      const postData = `key=${apiKey}&image=${fs.readFileSync(uploadedFile.path).toString(
+        "base64",
+      )}`;
+
+      const options = {
+        hostname: "api.imagebb.com",
+        path: "/1/upload",
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          "Content-Length": Buffer.byteLength(postData),
+        },
+      };
+
+      const reqImg = http.request(options, (imgRes) => {
+        let data = "";
+        imgRes.on("data", (chunk) => { data += chunk; });
+        imgRes.on("end", () => {
+          try {
+            const parsed = JSON.parse(data);
+            if (parsed.success && parsed.url) {
+              // Clean up temp file
+              try { fs.unlinkSync(uploadedFile.path); } catch (_) {}
+              res.json({
+                success: true,
+                data: { url: parsed.url },
+                message: "Avatar uploaded successfully",
+              });
+            } else {
+              // Clean up temp file
+              try { fs.unlinkSync(uploadedFile.path); } catch (_) {}
+              res.status(500).json({
+                success: false,
+                message: parsed.message || "Image upload failed",
+              });
+            }
+          } catch (e) {
+            // Clean up temp file
+            try { fs.unlinkSync(uploadedFile.path); } catch (_) {}
+            res.status(500).json({
+              success: false,
+              message: "Failed to parse ImageBB response",
+            });
+          }
+        });
+      });
+
+      reqImg.on("error", (e) => {
+        // Clean up temp file
+        try { fs.unlinkSync(uploadedFile.path); } catch (_) {}
+        res.status(500).json({
+          success: false,
+          message: "ImageBB upload request failed",
+        });
+      });
+
+      reqImg.write(postData);
+      reqImg.end();
+    } catch (error) {
+      console.error("[ImageBB] Error uploading avatar:", error);
+      res.status(500).json({
         success: false,
-        message: 'User not found',
+        message: "Failed to upload avatar",
       });
     }
-
-    const publicUser = {
-      _id: user._id.toString(),
-      name: user.name,
-      email: user.email,
-      avatar: user.avatar,
-      bloodGroup: user.bloodGroup,
-      district: user.district,
-      upazila: user.upazila,
-      role: user.role,
-      status: user.status,
-      createdAt: user.createdAt,
-      updatedAt: user.updatedAt,
-    };
-
-    res.json({
-      success: true,
-      data: publicUser,
-    });
-  } catch (error) {
-    console.error('[User] Error fetching profile:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to fetch profile',
-    });
-  }
-});
+  },
+);
 
 /**
  * PUT /api/users/profile
@@ -72,13 +155,15 @@ router.put('/profile', authMiddleware, blockedCheck, async (req: Request, res: R
       });
     }
 
-    const usersCollection = db.collection('user');
+    const usersCollection = mongoose.connection.db?.collection('user')
+      ?? mongoose.connection.collection('user');
 
     const updateData: any = {};
     if (name) updateData.name = name;
     if (bloodGroup) updateData.bloodGroup = bloodGroup;
     if (district) updateData.district = district;
     if (upazila) updateData.upazila = upazila;
+    if (req.body.avatar) updateData.avatar = req.body.avatar;
 
     const result = await usersCollection.updateOne(
       { _id: new (require('mongoose').Types).ObjectId(userId) },
@@ -125,141 +210,6 @@ router.put('/profile', authMiddleware, blockedCheck, async (req: Request, res: R
     res.status(500).json({
       success: false,
       message: 'Failed to update profile',
-    });
-  }
-});
-
-/**
- * GET /api/users/profile/completion
- * Returns profile completeness status
- */
-router.get('/profile/completion', authMiddleware, blockedCheck, async (req: Request, res: Response) => {
-  try {
-    const userId = (req as any).user.id;
-    const usersCollection = db.collection('user');
-
-    const user = await usersCollection.findOne({ _id: new (require('mongoose').Types).ObjectId(userId) });
-
-    if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: 'User not found',
-      });
-    }
-
-    // Required fields for profile completeness
-    const requiredFields = ['name', 'bloodGroup', 'district', 'upazila'];
-    const providedFields = requiredFields.filter(field => user[field as keyof typeof user]);
-
-    const completionPercentage = (providedFields.length / requiredFields.length) * 100;
-
-    const isComplete = completionPercentage >= 100;
-
-    res.json({
-      success: true,
-      data: {
-        isComplete,
-        completionPercentage,
-        missingFields: requiredFields.filter(field => !user[field as keyof typeof user]),
-        providedFields,
-      },
-    });
-  } catch (error) {
-    console.error('[User] Error checking profile completion:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to check profile completion',
-    });
-  }
-});
-
-/**
- * POST /api/users/promote
- * Admin promotes a donor to volunteer.
- * Protected: only admin users can access.
- * Prevents promoting if it would leave the system without an administrator.
- */
-router.post('/promote', authMiddleware, blockedCheck, async (req: Request & { user?: any }, res: Response) => {
-  try {
-    const user = (req as any).user;
-
-    // Check: only admin can promote
-    if (!user || user.role !== 'admin') {
-      return res.status(403).json({
-        success: false,
-        message: 'Insufficient permissions: admin role required',
-      });
-    }
-
-    const { targetUserId } = req.body;
-
-    if (!targetUserId) {
-      return res.status(400).json({
-        success: false,
-        message: 'Target user ID is required',
-      });
-    }
-
-    // Prevent self-promotion that would leave system without admin
-    if (targetUserId === user.id) {
-      return res.status(400).json({
-        success: false,
-        message: 'Cannot promote yourself to volunteer',
-      });
-    }
-
-    const usersCollection = db.collection('user');
-
-    // Check target user exists and is currently a donor
-    const targetUser = await usersCollection.findOne({ _id: new (require('mongoose').Types).ObjectId(targetUserId) });
-
-    if (!targetUser) {
-      return res.status(404).json({
-        success: false,
-        message: 'Target user not found',
-      });
-    }
-
-    if (targetUser.role !== 'donor') {
-      return res.status(400).json({
-        success: false,
-        message: 'Target user is not a donor',
-      });
-    }
-
-    // Since we're promoting donor→volunteer, admin count is preserved
-    // The admin constraint is about not removing YOUR own admin privileges
-
-    // Promote donor to volunteer
-    await usersCollection.updateOne(
-      { _id: new (require('mongoose').Types).ObjectId(targetUserId) },
-      { $set: { role: 'volunteer' } }
-    );
-
-    const updatedUser = await usersCollection.findOne({ _id: new (require('mongoose').Types).ObjectId(targetUserId) });
-
-    if (!updatedUser) {
-      return res.status(500).json({
-        success: false,
-        message: 'Failed to update user role',
-      });
-    }
-
-    res.json({
-      success: true,
-      data: {
-        _id: updatedUser._id.toString(),
-        name: updatedUser.name,
-        email: updatedUser.email,
-        role: updatedUser.role,
-      },
-      message: 'User promoted from donor to volunteer successfully',
-    });
-  } catch (error) {
-    console.error('[User] Error promoting user:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to promote user',
     });
   }
 });
