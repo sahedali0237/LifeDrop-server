@@ -19,6 +19,7 @@ import { userRoutes } from './routes/userRoutes';
 import { fundingRoutes } from './routes/fundingRoutes';
 import { requestRoutes } from './routes/requestRoutes';
 import { stripeRoutes } from './routes/stripeRoutes';
+import { aiChatRoutes } from './routes/aiChatRoutes';
 import { corsMiddleware } from './middleware/cors';
 import { errorHandler } from './middleware/error';
 
@@ -137,6 +138,7 @@ app.use('/api/users', userRoutes);
 app.use('/api/funding', fundingRoutes);
 app.use('/api/requests', requestRoutes);
 app.use('/api/stripe', stripeRoutes);
+app.use('/api/ai', aiChatRoutes);
 
 // --- Health check ---
 app.get('/health', (_req: Request, res: Response) => {
