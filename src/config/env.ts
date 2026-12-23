@@ -15,6 +15,8 @@ const requiredEnv = [
   'STRIPE_SECRET_KEY',
   'STRIPE_WEBHOOK_SECRET',
   'NEXT_PUBLIC_APP_URL',
+  'GROQ_API_KEY',
+  'GROQ_MODEL',
 ];
 
 export const validateEnv = (): void => {

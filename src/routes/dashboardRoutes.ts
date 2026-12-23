@@ -137,13 +137,8 @@ router.get(
       const requestsCollection = db.collection('donation_requests');
 
       // Paid donations from the Donation model, consistent with the Stripe
-      // payment flow. Admins see all; volunteers see only their own donations.
+      // payment flow. Both admin and volunteer see the same global aggregate.
       const filter: any = { status: 'paid' };
-      const user = (_req as any).user;
-      const reqUser = user as any;
-      if (reqUser && reqUser.role !== 'admin') {
-        filter.userId = new mongoose.Types.ObjectId(reqUser.id);
-      }
 
       const donations = await Donation.find(filter)
         .lean()
@@ -157,12 +152,10 @@ router.get(
       const fundingTotals: Record<string, number> = {};
       let bdtTotalMinor = 0;
       let usdTotalMinor = 0;
-      const donorIds = new Set<string>();
 
       for (const d of donations) {
         const cur = d.currency || 'usd';
         const amount = toFiniteAmount(d.amountMinor);
-        if (d.userId) donorIds.add(d.userId.toString());
 
         if (cur === 'BDT' || cur === 'bdT' || cur === 'BDT') {
           bdtTotalMinor += amount;
@@ -174,7 +167,10 @@ router.get(
         }
       }
 
-      const totalContributors = donorIds.size;
+      // Total eligible donor accounts (exclude admins and volunteers).
+      const totalDonors = await db.collection('user').countDocuments({
+        role: 'donor',
+      });
       const exchangeRate = getExchangeRateBdtUsd(); // BDT per 1 USD
 
       // Convert BDT total to USD: amountMinor (poisha) / (rate * 100)
@@ -188,7 +184,7 @@ router.get(
       res.json({
         success: true,
         data: {
-          totalDonors: donorIds.size,
+          totalDonors,
           totalFundingBDT: bdtTotalBDT,
           totalFundingUSD: totalFundingUSD,
           totalRequests,
