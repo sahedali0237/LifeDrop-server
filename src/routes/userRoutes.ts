@@ -8,7 +8,7 @@ import { db } from '../config/db';
 import multer from 'multer';
 import fs from 'fs';
 import path from 'path';
-import http from 'http';
+import https from 'https';
 
 const router = Router();
 
@@ -82,7 +82,7 @@ router.post(
         },
       };
 
-      const reqImg = http.request(options, (imgRes) => {
+      const reqImg = https.request(options, (imgRes) => {
         let data = "";
         imgRes.on("data", (chunk) => { data += chunk; });
         imgRes.on("end", () => {
