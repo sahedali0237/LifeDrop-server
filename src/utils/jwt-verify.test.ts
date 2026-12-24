@@ -24,7 +24,7 @@ import dotenv from 'dotenv';
 dotenv.config();
 import { generateKeyPair, exportJWK, SignJWT, jwtVerify } from 'jose';
 import mongoose from 'mongoose';
-import { verifyBearerToken, type JWTPayload } from './jwt-verify';
+import { verifyBearerToken, type JWTPayload } from './jwt-verify.js';
 
 // ┌─────────────────────────────────────────────────────────────────────┐
 // │ Test database isolation                                             │

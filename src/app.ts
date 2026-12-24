@@ -8,20 +8,20 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import dotenv from 'dotenv';
 import helmet from 'helmet';
-import { validateEnv } from './config/env';
-import { connectDB } from './config/db';
-import { createAuthInstance, getAuthInstance } from './config/auth';
+import { validateEnv } from './config/env.js';
+import { connectDB } from './config/db.js';
+import { createAuthInstance, getAuthInstance } from './config/auth.js';
 
 dotenv.config();
 
-import { dashboardRoutes } from './routes/dashboardRoutes';
-import { userRoutes } from './routes/userRoutes';
-import { fundingRoutes } from './routes/fundingRoutes';
-import { requestRoutes } from './routes/requestRoutes';
-import { stripeRoutes } from './routes/stripeRoutes';
-import { aiChatRoutes } from './routes/aiChatRoutes';
-import { corsMiddleware } from './middleware/cors';
-import { errorHandler } from './middleware/error';
+import { dashboardRoutes } from './routes/dashboardRoutes.js';
+import { userRoutes } from './routes/userRoutes.js';
+import { fundingRoutes } from './routes/fundingRoutes.js';
+import { requestRoutes } from './routes/requestRoutes.js';
+import { stripeRoutes } from './routes/stripeRoutes.js';
+import { aiChatRoutes } from './routes/aiChatRoutes.js';
+import { corsMiddleware } from './middleware/cors.js';
+import { errorHandler } from './middleware/error.js';
 
 validateEnv();
 

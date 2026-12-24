@@ -46,7 +46,7 @@ import dotenv from 'dotenv';
 dotenv.config();
 
 import { spawn, type ChildProcess } from 'child_process';
-import { join } from 'path';
+import { join, dirname } from 'path';
 import mongoose from 'mongoose';
 
 const EXPECTED_TEST_DB_NAME = 'lifedrop_auth_integration_test';
@@ -245,7 +245,10 @@ function startTestServer(testUri: string): TestServer {
 
   // tsx's package entry is its ESM loader; the executable CLI lives at
   // dist/cli.mjs next to it (same as `npx tsx`).
-  const tsxCli = join(require.resolve('tsx'), '..', 'cli.mjs');
+  const tsxCli = join(dirname(require.resolve('tsx')), 'cli.mjs');
+  // ESM-compatible __dirname replacement
+  const __filenameToPath = new URL(import.meta.url).pathname;
+  const __dirname = dirname(__filenameToPath);
   const serverEntry = join(__dirname, '..', 'server.ts'); // src/server.ts
 
   let capturedStderr = '';

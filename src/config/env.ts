@@ -4,7 +4,7 @@
  * Never exports secret values directly — consumers read from process.env.
  */
 
-import { AppError } from '../utils/app-error';
+import { AppError } from '../utils/app-error.js';
 
 const requiredEnv = [
   'PORT',

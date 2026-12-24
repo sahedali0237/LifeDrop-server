@@ -5,9 +5,9 @@
 
 import 'dotenv/config';
 
-import { app, authReady } from './app';
-import { connectDB, disconnectDB } from './config/db';
-import { getEnv } from './config/env';
+import { app, authReady } from './app.js';
+import { connectDB, disconnectDB } from './config/db.js';
+import { getEnv } from './config/env.js';
 
 const PORT = Number(getEnv('PORT')) || 5000;
 

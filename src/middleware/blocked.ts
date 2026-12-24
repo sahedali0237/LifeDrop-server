@@ -9,9 +9,9 @@
  */
 
 import type { NextFunction, Response } from 'express';
-import { AuthenticatedRequest, authMiddleware } from './auth';
-import { AppError } from '../utils/app-error';
-import { HTTP } from '../utils/constants';
+import { AuthenticatedRequest, authMiddleware } from './auth.js';
+import { AppError } from '../utils/app-error.js';
+import { HTTP } from '../utils/constants.js';
 
 /**
  * Middleware that rejects requests from blocked users.

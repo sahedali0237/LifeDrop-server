@@ -1,9 +1,10 @@
 import { Router, Request, Response } from 'express';
 import Stripe from 'stripe';
-import { Donation, DonationStatus } from '../models/Donation';
-import { optionalAuthMiddleware } from '../middleware/auth';
-import { AppError } from '../utils/app-error';
-import { HTTP } from '../utils/constants';
+import mongoose from 'mongoose';
+import { Donation, DonationStatus } from '../models/Donation.js';
+import { optionalAuthMiddleware } from '../middleware/auth.js';
+import { AppError } from '../utils/app-error.js';
+import { HTTP } from '../utils/constants.js';
 import {
   getStripeSecretKey,
   getStripeWebhookSecret,
@@ -11,7 +12,7 @@ import {
   STRIPE_CURRENCY,
   MIN_AMOUNT_MINOR,
   MAX_AMOUNT_MINOR,
-} from '../config/stripe';
+} from '../config/stripe.js';
 
 const router = Router();
 
@@ -611,7 +612,7 @@ router.get('/donation/:sessionId', optionalAuthMiddleware, async (req: Request, 
     // Authorisation: logged-in users must own the donation;
     // guests need only the session id match.
     if (user && donation.userId) {
-      const userId = (require('mongoose')).Types.ObjectId.createFromHexString(user.id);
+      const userId = mongoose.Types.ObjectId.createFromHexString(user.id);
       if (donation.userId.toString() !== userId.toString()) {
         res.status(HTTP.FORBIDDEN).json({
           success: false,
@@ -895,7 +896,7 @@ router.get(
     }
 
     try {
-      const objectId = (require('mongoose')).Types.ObjectId.createFromHexString(
+      const objectId = mongoose.Types.ObjectId.createFromHexString(
         user.id,
       );
       const donations = await Donation.find({ userId: objectId, status: { $in: ['paid', 'canceled'] } })

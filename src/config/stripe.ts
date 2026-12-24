@@ -8,7 +8,7 @@
  * they are read only in this server-side module.
  */
 
-import { getEnv } from './env';
+import { getEnv } from './env.js';
 
 /** Secret key for server-side Stripe API calls (Checkout, webhook verification). */
 export const getStripeSecretKey = (): string => getEnv('STRIPE_SECRET_KEY');

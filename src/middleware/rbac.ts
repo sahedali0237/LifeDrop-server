@@ -6,10 +6,10 @@
  */
 
 import type { NextFunction, RequestHandler, Response } from 'express';
-import { AuthenticatedRequest, authMiddleware } from './auth';
-import { blockedCheck } from './blocked';
-import { AppError } from '../utils/app-error';
-import { HTTP } from '../utils/constants';
+import { AuthenticatedRequest, authMiddleware } from './auth.js';
+import { blockedCheck } from './blocked.js';
+import { AppError } from '../utils/app-error.js';
+import { HTTP } from '../utils/constants.js';
 
 export type Role = 'admin' | 'volunteer' | 'donor';
 

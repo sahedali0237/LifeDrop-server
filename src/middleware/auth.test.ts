@@ -4,11 +4,11 @@
  * Run with: npx tsx src/middleware/auth.test.ts
  */
 
-import { AppError } from '../utils/app-error';
-import { HTTP } from '../utils/constants';
-import { authMiddleware } from './auth';
-import { rbac, type Role } from './rbac';
-import { blockedCheck } from './blocked';
+import { AppError } from '../utils/app-error.js';
+import { HTTP } from '../utils/constants.js';
+import { authMiddleware } from './auth.js';
+import { rbac, type Role } from './rbac.js';
+import { blockedCheck } from './blocked.js';
 
 let passed = 0;
 let failed = 0;

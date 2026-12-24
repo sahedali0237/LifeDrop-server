@@ -1,8 +1,8 @@
 
 import { Router, Request, Response } from 'express';
 import Groq from 'groq-sdk';
-import { getEnv } from '../config/env';
-import { HTTP } from '../utils/constants';
+import { getEnv } from '../config/env.js';
+import { HTTP } from '../utils/constants.js';
 
 const router = Router();
 

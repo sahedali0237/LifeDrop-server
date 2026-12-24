@@ -3,7 +3,7 @@
  * Mirrors the donation_requests collection schema from database-architecture.md.
  */
 
-import { RequestStatus } from '../utils/constants';
+import { RequestStatus } from '../utils/constants.js';
 
 export interface DonationRequest {
   _id?: string;

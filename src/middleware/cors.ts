@@ -4,8 +4,8 @@
  */
 
 import cors from 'cors';
-import { getEnv } from '../config/env';
-import { AppError } from '../utils/app-error';
+import { getEnv } from '../config/env.js';
+import { AppError } from '../utils/app-error.js';
 import "dotenv/config";
 
 const getAllowedOrigin = (): string => getEnv('CORS_ORIGIN');

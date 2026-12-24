@@ -4,8 +4,8 @@
  */
 
 import mongoose from 'mongoose';
-import { getEnv } from './env';
-import Donation from '../models/Donation';
+import { getEnv } from './env.js';
+import Donation from '../models/Donation.js';
 
 let isConnected = false;
 

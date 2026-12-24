@@ -1,14 +1,18 @@
 import { Router, Request, Response } from 'express';
 import * as mongoose from 'mongoose';
-import { USER_ROLES, HTTP } from '../utils/constants';
-import { authMiddleware } from '../middleware/auth';
-import { blockedCheck } from '../middleware/blocked';
-import { AuthenticatedRequest } from '../middleware/auth';
-import { db } from '../config/db';
+import { USER_ROLES, HTTP } from '../utils/constants.js';
+import { authMiddleware } from '../middleware/auth.js';
+import { blockedCheck } from '../middleware/blocked.js';
+import { AuthenticatedRequest } from '../middleware/auth.js';
+import { db } from '../config/db.js';
 import multer from 'multer';
 import fs from 'fs';
-import path from 'path';
 import https from 'https';
+import path from 'path';
+
+// ESM-compatible __dirname replacement
+const __filenameToPath = new URL(import.meta.url).pathname;
+const __dirname = path.dirname(__filenameToPath);
 
 const router = Router();
 
@@ -203,7 +207,7 @@ router.get('/profile', authMiddleware, blockedCheck, async (req: Request, res: R
       ?? mongoose.connection.collection('user');
 
     const user = await usersCollection.findOne({
-      _id: new (require('mongoose').Types).ObjectId(userId),
+      _id: new mongoose.Types.ObjectId(userId),
     });
 
     if (!user) {
@@ -270,7 +274,7 @@ router.put('/profile', authMiddleware, blockedCheck, async (req: Request, res: R
     if (req.body.avatar) updateData.avatar = req.body.avatar;
 
     const result = await usersCollection.updateOne(
-      { _id: new (require('mongoose').Types).ObjectId(userId) },
+      { _id: new mongoose.Types.ObjectId(userId) },
       { $set: updateData }
     );
 
@@ -281,7 +285,7 @@ router.put('/profile', authMiddleware, blockedCheck, async (req: Request, res: R
       });
     }
 
-    const updatedUser = await usersCollection.findOne({ _id: new (require('mongoose').Types).ObjectId(userId) });
+    const updatedUser = await usersCollection.findOne({ _id: new mongoose.Types.ObjectId(userId) });
 
     if (!updatedUser) {
       return res.status(404).json({

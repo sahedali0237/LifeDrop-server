@@ -15,7 +15,7 @@ import {
   REQUEST_STATUS,
   REQUEST_STATUS_TRANSITIONS,
   canTransitionRequestStatus,
-} from './constants';
+} from './constants.js';
 
 let passed = 0;
 let failed = 0;

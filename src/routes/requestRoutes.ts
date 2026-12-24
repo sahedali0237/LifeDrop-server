@@ -1,10 +1,10 @@
 import { Router, Request, Response } from 'express';
-import { db, mongoose } from '../config/db';
-import { authMiddleware, optionalAuthMiddleware } from '../middleware/auth';
-import { blockedCheck } from '../middleware/blocked';
-import { USER_ROLES } from '../utils/constants';
-import { REQUEST_STATUS, RequestStatus, canTransitionRequestStatus } from '../utils/constants';
-import { HTTP } from '../utils/constants';
+import { db, mongoose } from '../config/db.js';
+import { authMiddleware, optionalAuthMiddleware } from '../middleware/auth.js';
+import { blockedCheck } from '../middleware/blocked.js';
+import { USER_ROLES } from '../utils/constants.js';
+import { REQUEST_STATUS, RequestStatus, canTransitionRequestStatus } from '../utils/constants.js';
+import { HTTP } from '../utils/constants.js';
 
 const router = Router();
 

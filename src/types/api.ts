@@ -2,7 +2,7 @@
  * API response type definitions.
  */
 
-import { ApiResponse } from '../utils/api-response';
+import { ApiResponse } from '../utils/api-response.js';
 
 export interface PaginatedResponse<T> {
   items: T[];

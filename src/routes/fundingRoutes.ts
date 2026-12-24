@@ -1,9 +1,9 @@
 import { Router, Request, Response } from 'express';
-import { db, mongoose } from '../config/db';
-import Donation from '../models/Donation';
-import { getExchangeRateBdtUsd } from '../config/stripe';
-import { authMiddleware } from '../middleware/auth';
-import { blockedCheck } from '../middleware/blocked';
+import { db, mongoose } from '../config/db.js';
+import Donation from '../models/Donation.js';
+import { getExchangeRateBdtUsd } from '../config/stripe.js';
+import { authMiddleware } from '../middleware/auth.js';
+import { blockedCheck } from '../middleware/blocked.js';
 
 const { ObjectId } = mongoose.Types;
 

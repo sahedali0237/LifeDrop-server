@@ -20,9 +20,9 @@
 
 import { Request, Response, NextFunction } from 'express';
 import mongoose from 'mongoose';
-import { verifyBearerToken } from '../utils/jwt-verify';
-import { AppError } from '../utils/app-error';
-import { HTTP } from '../utils/constants';
+import { verifyBearerToken } from '../utils/jwt-verify.js';
+import { AppError } from '../utils/app-error.js';
+import { HTTP } from '../utils/constants.js';
 
 export interface AuthenticatedRequest extends Request {
   user?: {

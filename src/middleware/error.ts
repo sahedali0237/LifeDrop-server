@@ -5,9 +5,9 @@
  */
 
 import { Request, Response, NextFunction } from 'express';
-import { AppError } from '../utils/app-error';
-import { errorResponse, ApiResponse } from '../utils/api-response';
-import { HTTP } from '../utils/constants';
+import { AppError } from '../utils/app-error.js';
+import { errorResponse, ApiResponse } from '../utils/api-response.js';
+import { HTTP } from '../utils/constants.js';
 
 interface ErrorResponseBody {
   success: boolean;

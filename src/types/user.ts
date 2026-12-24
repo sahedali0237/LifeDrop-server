@@ -3,7 +3,7 @@
  * Mirrors the users collection schema from database-architecture.md.
  */
 
-import { UserRole, UserStatus } from '../utils/constants';
+import { UserRole, UserStatus } from '../utils/constants.js';
 
 export interface User {
   _id?: string;
