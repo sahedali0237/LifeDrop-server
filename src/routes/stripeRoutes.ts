@@ -855,6 +855,7 @@ router.get(
         .lean();
 
       const data = donations.map((d) => ({
+        id: d._id.toString(),
         displayName: d.isAnonymous ? 'Anonymous' : d.name,
         amountMinor: d.amountMinor,
         currency: d.currency,
