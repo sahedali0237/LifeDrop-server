@@ -141,8 +141,12 @@ app.use('/api/stripe', stripeRoutes);
 app.use('/api/ai', aiChatRoutes);
 
 // --- Health check ---
-app.get('/health', (_req: Request, res: Response) => {
-  res.json({ success: true });
+app.get("/", (_req, res) => {
+  res.json({
+    success: true,
+    message: "LifeDrop API is running",
+    health: "/health",
+  });
 });
 
 // --- 404 handler ---
