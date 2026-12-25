@@ -154,8 +154,9 @@ export const initAuthRoutes = async (): Promise<void> => {
   }
 };
 
-// Call initAuthRoutes after it's defined
-await initAuthRoutes();
+// Init is handled on-demand via the auth interceptor to avoid cold-start
+// failures in Vercel serverless. The authHandler is initialized on the first
+// /api/auth* request rather than at module load time.
 
 // --- API routes (mounted in Phase 2+) ---
 app.use('/api/dashboard', dashboardRoutes);
