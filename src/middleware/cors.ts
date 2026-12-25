@@ -37,6 +37,12 @@ export const corsMiddleware = cors({
       return callback(null, true);
     }
 
+    // Check for preview pattern: https://life-drop-client-<subdomain>-sahed-ali.vercel.app
+    const previewPattern = /^https:\/\/life-drop-client-[\w-]+-sahed-ali\.vercel\.app$/;
+    if (previewPattern.test(origin)) {
+      return callback(null, true);
+    }
+
     return callback(
       new AppError(`CORS policy does not allow origin: ${origin}`, 403, 'CORS_ERROR'),
     );

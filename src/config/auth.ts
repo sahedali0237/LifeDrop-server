@@ -48,9 +48,24 @@ export const createAuthInstance = async () => {
 
   // Trusted origins for Better Auth's CSRF/origin check.
   // Use the parsed CLIENT_URL origins (comma-separated, trimmed) and the baseURL.
-  const trustedOrigins = [...parseAllowedOrigins(), baseURL].filter(
-    Boolean,
-  );
+  // Also include localhost for development.
+  const allowedOrigins = [
+    ...parseAllowedOrigins(),
+    baseURL,
+    'http://localhost:3000',
+  ].filter(Boolean);
+
+  // Preview pattern origins: https://life-drop-client-<subdomain>-sahed-ali.vercel.app
+  // Include origins matching the preview pattern in trustedOrigins so that
+  // Better Auth's CSRF/origin validation works for preview deployments,
+  // not only the CORS middleware. The CORS middleware already uses this
+  // pattern with ^ and $ anchors; we mirror it here for consistency.
+  const previewPattern = /^https:\/\/life-drop-client-[\w-]+-sahed-ali\.vercel\.app$/;
+
+  // Mirror the CORS preview pattern into trustedOrigins. Keep all allowed
+  // origins, and additionally include any that match the preview pattern so
+  // that preview deployments work even if not explicitly in CLIENT_URL.
+  const trustedOrigins = [...new Set([...allowedOrigins, ...allowedOrigins.filter((o) => previewPattern.test(o))])];
 
   // Create a shared initialization promise. This ensures that concurrent
   // requests await the same initialization attempt rather than starting
