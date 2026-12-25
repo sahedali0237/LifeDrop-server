@@ -73,10 +73,12 @@ export const createAuthInstance = async () => {
           google: {
             clientId: googleClientId!,
             clientSecret: googleClientSecret!,
+            callbackUrl: `${process.env.CLIENT_URL}/api/auth/callback/google`,
           },
           github: {
             clientId: githubClientId!,
             clientSecret: githubClientSecret!,
+            callbackUrl: `${process.env.CLIENT_URL}/api/auth/callback/github`,
           },
         },
         user: {
