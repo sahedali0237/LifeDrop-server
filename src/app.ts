@@ -34,38 +34,83 @@ app.use(helmet());
 app.use(corsMiddleware);
 
 // Parse JSON while capturing the raw body.
- // Stripe webhook signature verification requires the raw request body; it is
- // exposed on req.rawBody and used by POST /api/stripe/webhook.
- // Registered BEFORE the auth interceptor so that req.body is populated for
- // Better Auth validation, and the raw body is still captured via the verify
- // callback for webhook compatibility.
- app.use(
-   express.json({
-     verify: (_req: any, _res: Response, buf: Buffer) => {
-       _req.rawBody = buf;
-     },
-   }),
- );
- app.use(express.urlencoded({ extended: true }));
+// Stripe webhook signature verification requires the raw request body; it is
+// exposed on req.rawBody and used by POST /api/stripe/webhook.
+// Registered BEFORE the auth interceptor so that req.body is populated for
+// Better Auth validation, and the raw body is still captured via the verify
+// callback for webhook compatibility.
+app.use(
+  express.json({
+    verify: (_req: any, _res: Response, buf: Buffer) => {
+      _req.rawBody = buf;
+    },
+  }),
+);
+app.use(express.urlencoded({ extended: true }));
 
- // Better Auth interceptor – intercepts /api/auth* paths.
- // Now registered AFTER express.json() and express.urlencoded() so that
- // req.body is populated when Better Auth validates the request body.
+// --- Guard variables to prevent re-initialization loops ---
+let initAttempted = false;
+let initPromise: Promise<void> | null = null;
 
-// Ensures DB and auth are initialized on each request (for Vercel serverless
-// cold-start scenarios). If initialization fails, logs the error and allows
-// a retry via 503.
-app.use(async (req: any, res: any, next: Function) => {
-  // Ensure DB and auth are initialized before processing auth requests
-  if (!authHandler) {
+/**
+ * Ensure DB and Auth are initialized before processing auth requests.
+ * Uses a shared promise so concurrent requests wait for the same initialization.
+ * On serverless cold starts, this runs on the first auth request rather than
+ * at module load time, avoiding cold-start failures.
+ *
+ * Important: express.json() and express.urlencoded() must be registered before
+ * this interceptor, so req.body is already populated and won't be consumed
+ * twice (Better Auth gets the parsed body, webhooks get rawBody).
+ */
+async function ensureAuthInitialized(): Promise<void> {
+  // If already initialized, return early
+  if (authHandler) {
+    return;
+  }
+
+  // If initialization is already in progress, wait for it to complete
+  if (initPromise) {
+    await initPromise;
+    return;
+  }
+
+  // Mark that we're attempting initialization to prevent concurrent attempts
+  initAttempted = true;
+  initPromise = (async () => {
     try {
       await connectDB();
       await createAuthInstance();
       const authInst = getAuthInstance();
       authHandler = authInst.handler;
-      console.log('[Auth] Initialized auth on-demand for request:', req.path);
+      console.log('[Auth] Initialized auth on-demand successfully');
     } catch (initError) {
-      console.error('[Auth] On-demand init failed for', req.path, ':', initError);
+      console.error('[Auth] On-demand initialization failed:', initError);
+      // Clear the promise so future calls can retry
+      initPromise = null;
+      throw initError;
+    }
+  })();
+
+  try {
+    await initPromise;
+  } catch (initError) {
+    // Initialization failed – authHandler remains null
+    console.error('[Auth] Initialization failed after retry attempt:', initError);
+    throw initError;
+  }
+}
+
+// Better Auth interceptor – intercepts /api/auth* paths.
+// Registered AFTER express.json() and express.urlencoded() so that
+// req.body is populated when Better Auth validates the request body,
+// and req.rawBody is available for webhook compatibility.
+app.use(async (req: any, res: any, next: Function) => {
+  // Ensure DB and auth are initialized before processing auth requests
+  if (req.path === '/api/auth' || req.path.startsWith('/api/auth/')) {
+    try {
+      await ensureAuthInitialized();
+    } catch (initError) {
+      console.error('[Auth] Initialization error for', req.path, ':', initError);
       res.status(503).json({ success: false, message: 'Auth initialization failed, retry later' });
       return;
     }
@@ -91,20 +136,32 @@ app.use(async (req: any, res: any, next: Function) => {
           }
         }
 
-        // Get raw body (JSON) for POST/PUT requests
-        // NOTE: Express 5.x lowercases req.method, so we uppercase for comparison
+        // Get the raw body captured by express.json() verify callback.
+        // This is available for webhook compatibility but Better Auth uses
+        // the parsed req.body. We send the raw body so Better Auth can parse it.
+        // req.rawBody may be a Buffer (from express.json verify callback)
+        // or a string; normalise to a string so Better Auth can parse it.
+        const rawBody: string | undefined = req.rawBody
+          ? typeof req.rawBody === 'string'
+            ? req.rawBody
+            : Buffer.isBuffer(req.rawBody)
+              ? req.rawBody.toString('utf8')
+              : JSON.stringify(req.rawBody)
+          : undefined;
+
+        // Better Auth uses the parsed req.body, which is populated by
+        // express.json() registered earlier. The rawBody is forwarded
+        // so the backend still has access to the unparsed body if needed.
+        const body = req.body || undefined;
+
+        // Normalize method for Express 5.x which lowercases req.method
         const methodUpper = req.method.toUpperCase();
-        const body =
-          methodUpper === 'POST' || methodUpper === 'PUT'
-            ? (req.body ? JSON.stringify(req.body) : undefined)
-            : undefined;
 
         // Build Web API Request for Better Auth
-        // Express 5.x may lowercase the method; normalize to uppercase
         const webReq = new Request(url.toString(), {
           method: methodUpper,
           headers,
-          body,
+          body: rawBody, // Send raw body; Better Auth will parse it
         });
 
         // Call Better Auth handler
@@ -123,12 +180,14 @@ app.use(async (req: any, res: any, next: Function) => {
           res.end();
         }
       } catch (error) {
-        console.error('[Auth] Error:', error);
+        // Log the error without exposing secrets/passwords
+        const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+        console.error('[Auth] Request error for', req.path, ':', errorMsg);
         res.status(500).json({ success: false, message: 'Authentication error' });
       }
     } else {
-      // Auth not initialized – log and return 503
-      console.warn('[Auth] Handler not initialized – auth request rejected');
+      // Auth not initialized after ensureAuthInitialized – return 503
+      console.warn('[Auth] Handler not initialized after ensure – auth request rejected');
       res.status(503).json({ success: false, message: 'Auth not initialized' });
     }
   } else {
@@ -139,7 +198,6 @@ app.use(async (req: any, res: any, next: Function) => {
 // --- Better Auth setup ---
 
 
-// --- Better Auth setup ---
 // Module-scoped state shared between initAuthRoutes and the auth interceptor.
 let authHandler: ((req: any) => Promise<any>) | null = null;
 

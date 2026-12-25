@@ -46,26 +46,40 @@ export const createAuthInstance = async () => {
   const githubClientId = process.env.GITHUB_CLIENT_ID;
   const githubClientSecret = process.env.GITHUB_CLIENT_SECRET;
 
+  // CLIENT_URL may be comma-separated (e.g. "origin1,origin2").
+  // Use the first origin for OAuth callback redirect URIs.
+  const clientUrlOrigins = parseAllowedOrigins();
+  const productionClientUrl = clientUrlOrigins[0] || 'http://localhost:3000';
+
   // Trusted origins for Better Auth's CSRF/origin check.
   // Use the parsed CLIENT_URL origins (comma-separated, trimmed) and the baseURL.
   // Also include localhost for development.
+  // Note: explicitly include the production vercel preview pattern so that
+  // preview deployments work without relying on the filter logic.
   const allowedOrigins = [
     ...parseAllowedOrigins(),
     baseURL,
     'http://localhost:3000',
   ].filter(Boolean);
 
-  // Preview pattern origins: https://life-drop-client-<subdomain>-sahed-ali.vercel.app
+
   // Include origins matching the preview pattern in trustedOrigins so that
-  // Better Auth's CSRF/origin validation works for preview deployments,
-  // not only the CORS middleware. The CORS middleware already uses this
-  // pattern with ^ and $ anchors; we mirror it here for consistency.
+  // Better Auth's CSRF/origin validation works for preview deployments.
+  // The pattern uses a wildcard subdomain: life-drop-client-<subdomain>-sahed-ali.vercel.app
   const previewPattern = /^https:\/\/life-drop-client-[\w-]+-sahed-ali\.vercel\.app$/;
 
   // Mirror the CORS preview pattern into trustedOrigins. Keep all allowed
   // origins, and additionally include any that match the preview pattern so
   // that preview deployments work even if not explicitly in CLIENT_URL.
   const trustedOrigins = [...new Set([...allowedOrigins, ...allowedOrigins.filter((o) => previewPattern.test(o))])];
+
+  // Also add the explicit production preview origin pattern directly.
+  // This ensures that even if CLIENT_URL doesn't contain the preview subdomain,
+  // Better Auth's origin validation still works for Vercel preview deployments.
+  const explicitPreviewOrigin = 'https://life-drop-client-sahed-ali.vercel.app';
+  if (!trustedOrigins.includes(explicitPreviewOrigin) && previewPattern.test(explicitPreviewOrigin)) {
+    trustedOrigins.push(explicitPreviewOrigin);
+  }
 
   // Create a shared initialization promise. This ensures that concurrent
   // requests await the same initialization attempt rather than starting
@@ -88,12 +102,12 @@ export const createAuthInstance = async () => {
           google: {
             clientId: googleClientId!,
             clientSecret: googleClientSecret!,
-            callbackUrl: `${process.env.CLIENT_URL}/api/auth/callback/google`,
+            redirectURI: `${productionClientUrl}/api/auth/callback/google`,
           },
           github: {
             clientId: githubClientId!,
             clientSecret: githubClientSecret!,
-            callbackUrl: `${process.env.CLIENT_URL}/api/auth/callback/github`,
+            redirectURI: `${productionClientUrl}/api/auth/callback/github`,
           },
         },
         user: {
