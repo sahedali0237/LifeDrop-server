@@ -2,6 +2,8 @@ import { betterAuth } from 'better-auth';
 import { mongodbAdapter } from '@better-auth/mongo-adapter';
 import { jwt } from 'better-auth/plugins/jwt';
 import mongoose from 'mongoose';
+import { parseAllowedOrigins } from '../middleware/cors.js';
+import type { BetterAuthOptions } from 'better-auth';
 
 let authInstance: any = null;
 
@@ -21,10 +23,17 @@ export const createAuthInstance = () => {
 
   const baseURL = process.env.BETTER_AUTH_URL!;
 
+  // Google and GitHub OAuth credentials.
+  const googleClientId = process.env.GOOGLE_CLIENT_ID;
+  const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  const githubClientId = process.env.GITHUB_CLIENT_ID;
+  const githubClientSecret = process.env.GITHUB_CLIENT_SECRET;
+
   // Trusted origins for Better Auth's CSRF/origin check.
-  // baseURL (the backend itself) plus the configured frontend origin (CORS_ORIGIN)
-  // so the browser, served from localhost:3000, can call auth endpoints on localhost:5000.
-  const trustedOrigins = [baseURL, process.env.CORS_ORIGIN!].filter(Boolean);
+  // Use the parsed CLIENT_URL origins (comma-separated, trimmed) and the baseURL.
+  const trustedOrigins = [...parseAllowedOrigins(), baseURL].filter(
+    Boolean,
+  );
 
   authInstance = betterAuth({
     database: mongodbAdapter(db, {
@@ -37,6 +46,16 @@ export const createAuthInstance = () => {
     emailAndPassword: {
       enabled: true,
       requireEmailVerification: false,
+    },
+    socialProviders: {
+      google: {
+        clientId: googleClientId!,
+        clientSecret: googleClientSecret!,
+      },
+      github: {
+        clientId: githubClientId!,
+        clientSecret: githubClientSecret!,
+      },
     },
     user: {
       additionalFields: {

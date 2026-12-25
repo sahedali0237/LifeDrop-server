@@ -5,7 +5,7 @@
 
 import 'dotenv/config';
 
-import { app, authReady } from './app.js';
+import { app, authReady, initAuthRoutes } from './app.js';
 import { connectDB, disconnectDB } from './config/db.js';
 import { getEnv } from './config/env.js';
 
@@ -13,8 +13,10 @@ const PORT = Number(getEnv('PORT')) || 5000;
 
 const startServer = async (): Promise<void> => {
   try {
-    // Ensure auth routes are mounted before listening
-    await authReady;
+    // Ensure auth routes are mounted before listening.
+    // initAuthRoutes has already been called at app startup, but we await
+    // any additional setup or validation here.
+    await initAuthRoutes();
 
     await connectDB();
 
@@ -25,7 +27,7 @@ const startServer = async (): Promise<void> => {
     });
   } catch (error) {
     console.error('[Server] Failed to start server:', error);
-    await disconnectDB();
+    disconnectDB();
     process.exit(1);
   }
 };

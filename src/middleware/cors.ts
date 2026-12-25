@@ -1,6 +1,7 @@
 /**
  * CORS middleware configuration.
- * Restricts cross-origin requests to the deployed frontend origin.
+ * Reads allowed origins from CLIENT_URL (comma-separated, trimmed).
+ * Also used to populate Better Auth trustedOrigins.
  */
 
 import cors from 'cors';
@@ -8,7 +9,16 @@ import { getEnv } from '../config/env.js';
 import { AppError } from '../utils/app-error.js';
 import "dotenv/config";
 
-const getAllowedOrigin = (): string => getEnv('CORS_ORIGIN');
+/** Export CLIENT_URL origins parser for use by Better Auth trustedOrigins. */
+export const parseAllowedOrigins = (): string[] => {
+  const clientUrl = getEnv('CLIENT_URL');
+  return clientUrl
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .filter((origin) => origin.length > 0);
+};
+
+const allowedOrigins = parseAllowedOrigins();
 
 export const corsMiddleware = cors({
   origin: (origin, callback) => {
@@ -17,12 +27,13 @@ export const corsMiddleware = cors({
       return callback(null, true);
     }
 
-    // In development, allow localhost origins regardless of CORS_ORIGIN
+    // In development, allow localhost origins regardless of CLIENT_URL
     if (process.env.NODE_ENV === 'development' && origin.includes('localhost')) {
       return callback(null, true);
     }
 
-    if (origin === getAllowedOrigin()) {
+    // Check if the origin is in the allowed list
+    if (allowedOrigins.includes(origin)) {
       return callback(null, true);
     }
 
