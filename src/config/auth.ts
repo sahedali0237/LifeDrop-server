@@ -6,14 +6,31 @@ import { parseAllowedOrigins } from '../middleware/cors.js';
 import type { BetterAuthOptions } from 'better-auth';
 
 let authInstance: any = null;
+let authInitPromise: Promise<void> | null = null;
 
 /**
  * Create the Better Auth instance once MongoDB is connected.
+ * Uses a shared initialization promise to prevent race conditions
+ * from concurrent requests. The promise is cached so subsequent calls
+ * await the same initialization.
+ *
  * Must be called after mongoose.connect() resolves.
+ * Returns the existing authInstance if already successfully created.
  */
-export const createAuthInstance = () => {
+export const createAuthInstance = async () => {
+  // If already successfully initialized, return early.
   if (authInstance) {
     return authInstance;
+  }
+
+  // If initialization is already in progress, wait for it to complete.
+  if (authInitPromise) {
+    await authInitPromise;
+    // After the promise resolves, check if initialization succeeded.
+    if (authInstance) {
+      return authInstance;
+    }
+    // If it failed, authInitPromise is reset below; fall through to re-initialize.
   }
 
   const db = mongoose.connection.db;
@@ -35,69 +52,91 @@ export const createAuthInstance = () => {
     Boolean,
   );
 
-  authInstance = betterAuth({
-    database: mongodbAdapter(db, {
-      usePlural: false,
-      transaction: true,
-    }),
-    secret: process.env.BETTER_AUTH_SECRET!,
-    baseURL,
-    trustedOrigins,
-    emailAndPassword: {
-      enabled: true,
-      requireEmailVerification: false,
-    },
-    socialProviders: {
-      google: {
-        clientId: googleClientId!,
-        clientSecret: googleClientSecret!,
-      },
-      github: {
-        clientId: githubClientId!,
-        clientSecret: githubClientSecret!,
-      },
-    },
-    user: {
-      additionalFields: {
-        role: {
-          type: 'string',
-          required: false,
-          defaultValue: 'donor',
-          // Never accept role values from public registration/update payloads.
-          input: false,
+  // Create a shared initialization promise. This ensures that concurrent
+  // requests await the same initialization attempt rather than starting
+  // multiple independent inits.
+  authInitPromise = (async () => {
+    try {
+      authInstance = betterAuth({
+        database: mongodbAdapter(db, {
+          usePlural: false,
+          transaction: true,
+        }),
+        secret: process.env.BETTER_AUTH_SECRET!,
+        baseURL,
+        trustedOrigins,
+        emailAndPassword: {
+          enabled: true,
+          requireEmailVerification: false,
         },
-        status: {
-          type: 'string',
-          required: false,
-          defaultValue: 'active',
-          // Account status can only be changed through admin endpoints.
-          input: false,
-        },
-      },
-    },
-    session: {
-      expiresIn: 60 * 60 * 24 * 7, // 7 days
-      updateAge: 60 * 60 * 24, // 1 day
-    },
-    plugins: [
-      jwt({
-        jwks: {
-          jwksPath: '/jwks',
-          keyPairConfig: {
-            alg: 'EdDSA',
-            crv: 'Ed25519',
+        socialProviders: {
+          google: {
+            clientId: googleClientId!,
+            clientSecret: googleClientSecret!,
+          },
+          github: {
+            clientId: githubClientId!,
+            clientSecret: githubClientSecret!,
           },
         },
-        jwt: {
-          issuer: baseURL,
-          audience: baseURL,
-          expirationTime: '15m',
+        user: {
+          additionalFields: {
+            role: {
+              type: 'string',
+              required: false,
+              defaultValue: 'donor',
+              // Never accept role values from public registration/update payloads.
+              input: false,
+            },
+            status: {
+              type: 'string',
+              required: false,
+              defaultValue: 'active',
+              // Account status can only be changed through admin endpoints.
+              input: false,
+            },
+          },
         },
-      }),
-    ],
-  });
+        session: {
+          expiresIn: 60 * 60 * 24 * 7, // 7 days
+          updateAge: 60 * 60 * 24, // 1 day
+        },
+        plugins: [
+          jwt({
+            jwks: {
+              jwksPath: '/jwks',
+              keyPairConfig: {
+                alg: 'EdDSA',
+                crv: 'Ed25519',
+              },
+            },
+            jwt: {
+              issuer: baseURL,
+              audience: baseURL,
+              expirationTime: '15m',
+            },
+          }),
+        ],
+      });
+      // Success: clear the promise so future initializations can retry.
+      authInitPromise = null;
+      return authInstance;
+    } catch (error) {
+      console.error('[Auth] createAuthInstance failed:', error);
+      // Clear the promise so that subsequent calls can retry.
+      authInitPromise = null;
+      throw error;
+    }
+  })();
 
-  return authInstance;
+  await authInitPromise;
+  // After the promise resolves, check if initialization succeeded.
+  if (authInstance) {
+    return authInstance;
+  }
+  // If authInstance is still null after the await, initialization threw
+  // (or returned without setting it), so fall through to throw.
+  throw new Error('Better Auth instance creation failed');
 };
 
 /**

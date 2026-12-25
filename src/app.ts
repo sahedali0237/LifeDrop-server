@@ -45,7 +45,7 @@ app.use(async (req: any, res: any, next: Function) => {
   if (!authHandler) {
     try {
       await connectDB();
-      createAuthInstance();
+      await createAuthInstance();
       const authInst = getAuthInstance();
       authHandler = authInst.handler;
       console.log('[Auth] Initialized auth on-demand for request:', req.path);
