@@ -117,6 +117,12 @@ export const createAuthInstance = async () => {
             },
           }),
         ],
+        advanced: {
+          defaultCookieAttributes: {
+            sameSite: 'none' as const,
+            secure: true,
+          },
+        },
       });
       // Success: clear the promise so future initializations can retry.
       authInitPromise = null;
