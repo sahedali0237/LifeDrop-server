@@ -33,10 +33,25 @@ const app = express();
 app.use(helmet());
 app.use(corsMiddleware);
 
-// Better Auth interceptor – intercepts /api/auth* paths.
-// Must be registered BEFORE express.json() so that auth routes are handled
-// before body parsing, and so that the raw body can be captured for webhook
-// compatibility when needed.
+// Parse JSON while capturing the raw body.
+ // Stripe webhook signature verification requires the raw request body; it is
+ // exposed on req.rawBody and used by POST /api/stripe/webhook.
+ // Registered BEFORE the auth interceptor so that req.body is populated for
+ // Better Auth validation, and the raw body is still captured via the verify
+ // callback for webhook compatibility.
+ app.use(
+   express.json({
+     verify: (_req: any, _res: Response, buf: Buffer) => {
+       _req.rawBody = buf;
+     },
+   }),
+ );
+ app.use(express.urlencoded({ extended: true }));
+
+ // Better Auth interceptor – intercepts /api/auth* paths.
+ // Now registered AFTER express.json() and express.urlencoded() so that
+ // req.body is populated when Better Auth validates the request body.
+
 // Ensures DB and auth are initialized on each request (for Vercel serverless
 // cold-start scenarios). If initialization fails, logs the error and allows
 // a retry via 503.
@@ -121,20 +136,8 @@ app.use(async (req: any, res: any, next: Function) => {
   }
 });
 
-/**
- * Parse JSON while capturing the raw body.
- * Stripe webhook signature verification requires the raw request body; it is
- * exposed on req.rawBody and used by POST /api/stripe/webhook.
- * Registered AFTER CORS so that CORS headers are not stripped.
- */
-app.use(
-  express.json({
-    verify: (_req: any, _res: Response, buf: Buffer) => {
-      _req.rawBody = buf;
-    },
-  }),
-);
-app.use(express.urlencoded({ extended: true }));
+// --- Better Auth setup ---
+
 
 // --- Better Auth setup ---
 // Module-scoped state shared between initAuthRoutes and the auth interceptor.
