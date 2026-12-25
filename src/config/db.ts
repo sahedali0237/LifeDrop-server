@@ -1,26 +1,10 @@
-/**
- * MongoDB connection setup using Mongoose.
- * Connects on import; exports the mongoose instance for models.
- */
-
 import mongoose from 'mongoose';
 import { getEnv } from './env.js';
 import Donation from '../models/Donation.js';
 
 let isConnected = false;
 
-/**
- * Ensure the funding.transactionId unique index exists.
- *
- * Duplicate funding records must not be created on Stripe webhook retries
- * (idempotency via Stripe event ID + unique transactionId). The index
- * enforces uniqueness at the database level.
- *
- * Safety: only the first record of a duplicate transactionId is kept;
- * duplicates are never deleted or overwritten. If existing records contain
- * duplicate transactionId values, a duplicate-key error is caught and the
- * index is not created — the operator must resolve duplicates manually.
- */
+
 const ensureFundingIndex = async (): Promise<void> => {
   try {
     const fundingCollection = mongoose.connection.collection('funding');
@@ -81,7 +65,7 @@ export const connectDB = async (): Promise<void> => {
     console.log('[DB] MongoDB connected successfully');
   } catch (error) {
     console.error('[DB] MongoDB connection error:', error);
-    process.exit(1);
+    throw error;
   }
 
   await ensureFundingIndex();

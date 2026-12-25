@@ -1,48 +1,24 @@
 /**
  * Server entry point.
- * Connects to MongoDB, then starts the Express server on the configured port.
+ * Exports the Express app for Vercel serverless handler compatibility.
+ * Do NOT call startServer() at module level — Vercel requires a handler export,
+ * not a listening server. Initialization is handled on-demand via the auth
+ * interceptor in app.ts.
  */
 
 import 'dotenv/config';
 
-import { app, authReady, initAuthRoutes } from './app.js';
+import { app } from './app.js';
 import { connectDB, disconnectDB } from './config/db.js';
 import { getEnv } from './config/env.js';
 
+// PORT is retained for environment validation; do NOT call app.listen() in
+// serverless — the app is invoked as a handler instead.
 const PORT = Number(getEnv('PORT')) || 5000;
 
-const startServer = async (): Promise<void> => {
-  try {
-    // Ensure auth routes are mounted before listening.
-    // initAuthRoutes has already been called at app startup, but we await
-    // any additional setup or validation here.
-    await initAuthRoutes();
-
-    await connectDB();
-
-    app.listen(PORT, () => {
-      console.log(`[Server] LifeDrop backend running on http://localhost:${PORT}`);
-      console.log(`[Server] Environment: ${process.env.NODE_ENV || 'development'}`);
-      console.log(`[Server] Health check: http://localhost:${PORT}/health`);
-    });
-  } catch (error) {
-    console.error('[Server] Failed to start server:', error);
-    disconnectDB();
-    process.exit(1);
-  }
-};
-
-// Graceful shutdown
-process.on('SIGTERM', async () => {
-  console.log('[Server] SIGTERM received. Shutting down gracefully...');
-  await disconnectDB();
-  process.exit(0);
-});
-
-process.on('SIGINT', async () => {
-  console.log('[Server] SIGINT received. Shutting down gracefully...');
-  await disconnectDB();
-  process.exit(0);
-});
-
-startServer();
+// Export the Express app as the default export for Vercel serverless handler.
+// The auth interceptor in app.ts handles on-demand DB/auth initialization
+// on the first /api/auth* request, avoiding cold-start failures.
+export default async function handler(req: any, res: any) {
+  app(req, res);
+}
