@@ -107,6 +107,13 @@ async function ensureAuthInitialized(): Promise<void> {
 app.use(async (req: any, res: any, next: Function) => {
   // Ensure DB and auth are initialized before processing auth requests
   if (req.path === '/api/auth' || req.path.startsWith('/api/auth/')) {
+    console.log('[Auth] Diagnostics - method:', req.method);
+    console.log('[Auth] Diagnostics - url:', req.url);
+    console.log('[Auth] Diagnostics - originalUrl:', req.originalUrl);
+    console.log('[Auth] Diagnostics - path:', req.path);
+    console.log('[Auth] Diagnostics - baseUrl:', req.baseUrl);
+    console.log('[Auth] Diagnostics - host:', req.get('host'));
+    console.log('[Auth] Diagnostics - origin:', req.get('origin'));
     try {
       await ensureAuthInitialized();
     } catch (initError) {
@@ -118,6 +125,7 @@ app.use(async (req: any, res: any, next: Function) => {
 
   if (req.path === '/api/auth' || req.path.startsWith('/api/auth/')) {
     if (authHandler) {
+      console.log('[Auth] Request matched the auth interceptor');
       try {
         // Build Web API URL from Express request
         const url = new URL(
@@ -165,10 +173,12 @@ app.use(async (req: any, res: any, next: Function) => {
         });
 
         // Call Better Auth handler
+        console.log('[Auth] webReq.url:', webReq.url);
         const webRes: any = await authHandler(webReq);
 
         // Convert Web API Response to Express response
         res.status(webRes.status);
+        console.log('[Auth] Better Auth response status:', webRes.status);
         webRes.headers.forEach((value: string, key: string) => {
           res.setHeader(key, value);
         });
@@ -183,6 +193,7 @@ app.use(async (req: any, res: any, next: Function) => {
         // Log the error without exposing secrets/passwords
         const errorMsg = error instanceof Error ? error.message : 'Unknown error';
         console.error('[Auth] Request error for', req.path, ':', errorMsg);
+        console.error('[Auth] Error stack:', error instanceof Error ? error.stack : 'No stack available');
         res.status(500).json({ success: false, message: 'Authentication error' });
       }
     } else {
