@@ -15,14 +15,7 @@ const __filenameToPath = new URL(import.meta.url).pathname;
 const __dirname = path.dirname(__filenameToPath);
 
 const router = Router();
-
-// Configure multer for avatar uploads (single file, limited size)
-// Resolve the temporary upload directory from the backend project structure
-// (src/routes/ -> backend/tmp) so it is independent of the working directory.
-// Multer does not create the destination directory itself, so create it here
-// before any file is written.
-const tmpDir = path.resolve(__dirname, '..', '..', 'tmp');
-
+const tmpDir = '/tmp';
 const avatarStorage = multer.diskStorage({
   destination: (_req, _file, cb) => {
     fs.mkdirSync(tmpDir, { recursive: true });
