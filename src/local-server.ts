@@ -1,8 +1,4 @@
-/**
- * Local development server entry point.
- * Starts the Express app on PORT (default 5000) and connects to MongoDB.
- * Not used for production (Vercel serverless uses server.ts directly).
- */
+
 process.env.NODE_ENV = 'development';
 import 'dotenv/config';
 

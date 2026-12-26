@@ -1,11 +1,3 @@
-/**
- * Server entry point.
- * Exports the Express app for Vercel serverless handler compatibility.
- * Do NOT call startServer() at module level — Vercel requires a handler export,
- * not a listening server. Initialization is handled on-demand via the auth
- * interceptor in app.ts.
- */
-
 import 'dotenv/config';
 
 import { app } from './app.js';
