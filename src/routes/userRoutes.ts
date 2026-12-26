@@ -54,145 +54,217 @@ const avatarUpload = multer({
  * Returns the ImageBB URL on success.
  * RBAC: authenticated users only.
  */
+
 router.post(
   '/imagebb/upload',
   authMiddleware as any,
   avatarUpload.single('file') as any,
   async (req: Request & any, res: Response) => {
-    const uploadedFile = (req as any).file;
-
+    const uploadedFile = req.file;
     let responded = false;
-    // Clean up the temp file after the upload attempt, whether it succeeds or fails.
+    let reqImg: ReturnType<typeof https.request> | undefined;
+
     const cleanup = () => {
-      try { fs.unlinkSync(uploadedFile?.path); } catch (_) {}
+      if (uploadedFile?.path) {
+        fs.promises.unlink(uploadedFile.path).catch(() => { });
+      }
+    };
+
+    const send = (
+      status: number,
+      body: {
+        success: boolean;
+        message: string;
+        data?: { url?: string };
+      },
+    ) => {
+      if (responded) return;
+      responded = true;
+      cleanup();
+      return res.status(status).json(body);
     };
 
     if (!uploadedFile) {
-      return res.status(400).json({
+      return send(400, {
         success: false,
-        message: 'No file uploaded',
+        message: 'No file uploaded.',
       });
     }
 
     const apiKey = process.env.IMAGEBB_API_KEY;
+
     if (!apiKey) {
-      cleanup();
-      return res.status(500).json({
+      console.error('[ImageBB] IMAGEBB_API_KEY is missing.');
+      return send(500, {
         success: false,
-        message: 'ImageBB is not configured on the server.',
+        message: 'Image upload service is not configured.',
       });
     }
 
     try {
-      const boundary = '----ImgBBFormBoundary' + Math.random().toString(16).slice(2);
+      // Support both Multer memoryStorage and diskStorage.
+      let fileBuffer: Buffer;
+
+      if (uploadedFile.buffer) {
+        fileBuffer = uploadedFile.buffer;
+      } else if (uploadedFile.path) {
+        fileBuffer = await fs.promises.readFile(uploadedFile.path);
+      } else {
+        return send(400, {
+          success: false,
+          message: 'Unable to process the uploaded file.',
+        });
+      }
+
+      if (!fileBuffer.length) {
+        return send(400, {
+          success: false,
+          message: 'The uploaded file is empty.',
+        });
+      }
+
+      const boundary =
+        '----LifeDropImgBB' + Date.now().toString(16);
+
+      const filename = String(
+        uploadedFile.originalname || 'avatar.jpg',
+      ).replace(/["\\\r\n]/g, '_');
+
+      const mimetype = String(
+        uploadedFile.mimetype || 'application/octet-stream',
+      );
+
       const CRLF = '\r\n';
 
-      // Sanitize the original filename so it cannot break the multipart header.
-      const safeFilename = String(uploadedFile.originalname ?? 'upload')
-        .replace(/["\\\r\n]/g, '_');
+      const header = Buffer.from(
+        [
+          `--${boundary}${CRLF}`,
+          `Content-Disposition: form-data; name="key"${CRLF}`,
+          CRLF,
+          apiKey,
+          CRLF,
+          `--${boundary}${CRLF}`,
+          `Content-Disposition: form-data; name="image"; filename="${filename}"${CRLF}`,
+          `Content-Type: ${mimetype}${CRLF}`,
+          CRLF,
+        ].join(''),
+        'utf8',
+      );
 
-      // Build a multipart/form-data body. The image field carries the original
-      // temporary uploaded file (raw bytes) rather than a manually Base64- and
-      // URL-encoded string, which is the preferred way to upload local files
-      // to the ImgBB API v1 (/1/upload).
-      const headerParts = [
-        `--${boundary}${CRLF}`,
-        'Content-Disposition: form-data; name="key"',
-        CRLF,
-        CRLF,
-        apiKey,
-        CRLF,
-        `--${boundary}${CRLF}`,
-        `Content-Disposition: form-data; name="image"; filename="${safeFilename}"`,
-        CRLF,
-        `Content-Type: ${uploadedFile.mimetype}`,
-        CRLF,
-        CRLF,
-      ];
-      const headerBuffer = Buffer.from(headerParts.join(''), 'utf8');
-      const footerBuffer = Buffer.from(`${CRLF}--${boundary}--${CRLF}`, 'utf8');
+      const footer = Buffer.from(
+        `${CRLF}--${boundary}--${CRLF}`,
+        'utf8',
+      );
 
-      const fileBuffer = fs.readFileSync(uploadedFile.path);
-      const body = Buffer.concat([headerBuffer, fileBuffer, footerBuffer]);
+      const body = Buffer.concat([
+        header,
+        fileBuffer,
+        footer,
+      ]);
 
-      const options = {
+      const options: https.RequestOptions = {
         hostname: 'api.imgbb.com',
+        port: 443,
         path: '/1/upload',
         method: 'POST',
         headers: {
           'Content-Type': `multipart/form-data; boundary=${boundary}`,
           'Content-Length': body.length,
         },
+        timeout: 30000,
       };
 
-      const send = (status: number, body: { success: boolean; message: string; data?: { url?: string } }) => {
-        if (responded) return;
-        responded = true;
-        res.status(status).json(body);
-      };
+      reqImg = https.request(options, (imgRes) => {
+        let responseData = '';
 
-      // Upload to ImageBB API using https module
-      const reqImg = https.request(options, (imgRes) => {
-        let data = '';
-        imgRes.on('data', (chunk) => { data += chunk; });
-        imgRes.on('end', () => {
-          cleanup();
-          const status = imgRes.statusCode ?? 500;
-          const contentType = imgRes.headers['content-type'] ?? '';
-          try {
-            const parsed = JSON.parse(data);
-            if (parsed.success && parsed.data?.url) {
-              return send(200, {
-                success: true,
-                message: 'Avatar uploaded successfully',
-                data: { url: parsed.data.url },
-              });
-            }
-            // ImgBB accepted the request but reported failure in the body.
-            // ImgBB sometimes returns HTTP 200 with success:false, so treat
-            // those as client errors rather than masking them as 500.
-            return send(status === 200 ? 400 : status, {
-              success: false,
-              // ImgBB nests the error under `error.message` (and `error.code`),
-              // not a top-level `message`. Surface the actual upstream error so
-              // the frontend receives a specific, frontend-safe message rather
-              // than a generic fallback.
-              message: parsed.error?.message || parsed.message || 'Image upload failed.',
-            });
-          } catch (_) {
-            // ImgBB did not return parseable JSON.
-            return send(status, {
-              success: false,
-              message: 'Image upload failed. Please try again.',
-            });
+        imgRes.on('data', (chunk: Buffer) => {
+          responseData += chunk.toString('utf8');
+
+          if (responseData.length > 1024 * 1024) {
+            reqImg?.destroy(
+              new Error('ImgBB response exceeded the size limit.'),
+            );
           }
         });
-      });
 
-      reqImg.on('error', () => {
-        cleanup();
-        return send(502, {
-          success: false,
-          message: 'Unable to reach the image upload service. Please try again.',
+        imgRes.on('end', () => {
+          const status = imgRes.statusCode || 502;
+
+          let parsed: any;
+
+          try {
+            parsed = JSON.parse(responseData);
+          } catch {
+            console.error(
+              '[ImageBB] Invalid response from ImgBB. Status:',
+              status,
+            );
+
+            return send(502, {
+              success: false,
+              message: 'Invalid response from image upload service.',
+            });
+          }
+
+          if (
+            status >= 200 &&
+            status < 300 &&
+            parsed?.success &&
+            parsed?.data?.url
+          ) {
+            return send(200, {
+              success: true,
+              message: 'Avatar uploaded successfully.',
+              data: {
+                url: parsed.data.url,
+              },
+            });
+          }
+
+          console.error('[ImageBB] Upload rejected:', {
+            status,
+            error: parsed?.error?.message || parsed?.message,
+            code: parsed?.error?.code,
+          });
+
+          return send(
+            status >= 400 ? 502 : 400,
+            {
+              success: false,
+              message:
+                parsed?.error?.message ||
+                parsed?.message ||
+                'Image upload failed.',
+            },
+          );
         });
       });
 
-      reqImg.write(body);
-      reqImg.end();
+      reqImg.on('timeout', () => {
+        reqImg?.destroy(new Error('ImgBB request timed out.'));
+      });
+
+      reqImg.on('error', (error: Error) => {
+        console.error('[ImageBB] Request failed:', error.message);
+
+        send(502, {
+          success: false,
+          message: 'Unable to reach the image upload service.',
+        });
+      });
+
+      reqImg.end(body);
     } catch (error) {
-      // Ensure the temp file is removed even when an error occurs before
-      // the asynchronous upload callbacks run.
-      cleanup();
-      console.error("[ImageBB] Error uploading avatar:", error);
-      if (!responded) {
-        res.status(500).json({
-          success: false,
-          message: "Failed to upload avatar",
-        });
-      }
+      console.error('[ImageBB] Upload processing failed:', error);
+
+      return send(500, {
+        success: false,
+        message: 'Failed to upload avatar.',
+      });
     }
   },
 );
+
 
 /**
  * GET /api/users/profile
