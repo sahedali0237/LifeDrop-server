@@ -62,6 +62,14 @@ export const createAuthInstance = async () => {
     'http://localhost:3000',
   ].filter(Boolean);
 
+  // Ensure the production frontend origin is always included in trustedOrigins,
+  // even if CLIENT_URL parsing fails or returns an unexpected value.
+  // This explicitly trusts the production Vercel frontend origin.
+  const productionFrontendOrigin = 'https://life-drop-client-swart.vercel.app';
+  if (!allowedOrigins.includes(productionFrontendOrigin)) {
+    allowedOrigins.push(productionFrontendOrigin);
+  }
+
 
   // Include origins matching the preview pattern in trustedOrigins so that
   // Better Auth's CSRF/origin validation works for preview deployments.
