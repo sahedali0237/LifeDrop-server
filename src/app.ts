@@ -128,9 +128,15 @@ app.use(async (req: any, res: any, next: Function) => {
       console.log('[Auth] Request matched the auth interceptor');
       try {
         // Build Web API URL from Express request
+        const protocol =
+          req.headers['x-forwarded-proto']?.toString().split(',')[0] ||
+          req.protocol;
+
+        const host = req.get('host') || 'localhost';
+
         const url = new URL(
           req.originalUrl,
-          `http://${req.get('host') || 'localhost'}`,
+          `${protocol}://${host}`,
         );
 
         // Build Web API Request headers from Express headers
@@ -179,9 +185,22 @@ app.use(async (req: any, res: any, next: Function) => {
         // Convert Web API Response to Express response
         res.status(webRes.status);
         console.log('[Auth] Better Auth response status:', webRes.status);
+        // Forward response headers. Set-Cookie must be collected and set as an
+        // array because Express/Node's res.setHeader() keeps only the LAST value
+        // when called repeatedly for the same name. Better Auth may emit multiple
+        // Set-Cookie headers (e.g. session token + CSRF), so dropping all but the
+        // last one breaks session persistence.
+        const setCookies: string[] = [];
         webRes.headers.forEach((value: string, key: string) => {
-          res.setHeader(key, value);
+          if (key.toLowerCase() === 'set-cookie') {
+            setCookies.push(value);
+          } else {
+            res.setHeader(key, value);
+          }
         });
+        if (setCookies.length > 0) {
+          res.setHeader('Set-Cookie', setCookies);
+        }
 
         const responseBody = await webRes.text();
         if (responseBody) {
