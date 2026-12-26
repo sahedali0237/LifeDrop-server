@@ -203,8 +203,7 @@ router.get('/profile', authMiddleware, blockedCheck, async (req: Request, res: R
   try {
     const userId = (req as any).user.id;
 
-    const usersCollection = mongoose.connection.db?.collection('user')
-      ?? mongoose.connection.collection('user');
+    const usersCollection = db.collection('user');
 
     const user = await usersCollection.findOne({
       _id: new mongoose.Types.ObjectId(userId),
@@ -263,8 +262,7 @@ router.put('/profile', authMiddleware, blockedCheck, async (req: Request, res: R
       });
     }
 
-    const usersCollection = mongoose.connection.db?.collection('user')
-      ?? mongoose.connection.collection('user');
+    const usersCollection = db.collection('user');
 
     const updateData: any = {};
     if (name) updateData.name = name;
